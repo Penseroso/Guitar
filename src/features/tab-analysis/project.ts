@@ -115,12 +115,14 @@ function verify(project: TabProject) {
     if (times.some((row, i) => i > 0 && compareExactTimes(times[i - 1].end, row.start) > 0)) bad();
 }
 
-export function encodeTabProject(state: TabAnalysisState): string {
+export function tabProjectSnapshot(state: TabAnalysisState) {
     const { document, documentName, source, sourceName, tuningId, selection, activeCell, context, scoreId, originsRevision, nextId, suppliedHarmony, reading } = state;
     if (!document) throw new Error('Open or create a score first.');
-    const text = JSON.stringify({ format: 'the-modus-tab', version: 1, project: {
-        document, documentName, source, sourceName, tuningId, selection, activeCell, context, scoreId, originsRevision, nextId, suppliedHarmony, reading,
-    } });
+    return { document, documentName, source, sourceName, tuningId, selection, activeCell, context, scoreId, originsRevision, nextId, suppliedHarmony, reading };
+}
+
+export function encodeTabProject(state: TabAnalysisState): string {
+    const text = JSON.stringify({ format: 'the-modus-tab', version: 1, project: tabProjectSnapshot(state) });
     if (new TextEncoder().encode(text).length > MAX_PROJECT_BYTES) throw new Error('The project exceeds the 8 MB file limit.');
     return text;
 }

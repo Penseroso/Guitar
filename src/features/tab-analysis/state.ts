@@ -1,3 +1,4 @@
+import type { LibraryEntry } from './library';
 import type { ProjectReading, TabProject } from './project';
 import {
     TAB_TUNINGS,
@@ -34,6 +35,8 @@ type ExampleDraftChange = { before: TabSourceDraft; after: TabSourceDraft };
 type TabHistoryEntry = TabEditSnapshot & { draftChange?: ExampleDraftChange };
 
 export interface TabAnalysisState extends TabEditSnapshot {
+    libraryEntry: LibraryEntry | null;
+    projectFileName: string;
     source: string;
     sourceName: string;
     reading: ProjectReading;
@@ -48,7 +51,10 @@ export interface TabAnalysisState extends TabEditSnapshot {
 }
 
 export type TabAnalysisAction =
-    | { type: 'open-project'; project: TabProject }
+    | { type: 'open-project'; project: TabProject; entry?: LibraryEntry | null; fileName?: string }
+    | { type: 'library-saved'; scoreId: number; previous: LibraryEntry | null; entry: LibraryEntry }
+    | { type: 'library-renamed'; previous: LibraryEntry; entry: LibraryEntry }
+    | { type: 'library-deleted'; id: string }
     | { type: 'set-project-reading'; document: TabDocument; reading: ProjectReading }
     | { type: 'edit-source'; source: string }
     | { type: 'set-source'; source: string; name: string }
@@ -83,6 +89,7 @@ export type TabAnalysisAction =
 export function createTabAnalysisState(scoreId = 0): TabAnalysisState {
     const document = createEmptyTabDocument();
     return {
+        libraryEntry: null, projectFileName: '',
         source: '', sourceName: '', reading: { mode: 'positions', ids: [] }, documentName: '', tuningId: 'standard', capo: 0,
         document, diagnostics: [], selection: { start: 0, end: 0 },
         scoreId, originsRevision: scoreId, suppliedHarmony: [],
@@ -164,9 +171,17 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             const activeCell = p.activeCell ?? { momentId: p.document.moments[p.selection?.start ?? 0].id, string: 0 };
             const cursor = p.document.moments.findIndex(moment => moment.id === activeCell.momentId);
             const selection = p.selection ?? { start: cursor, end: cursor };
-            return { ...createTabAnalysisState(scoreId), ...p, scoreId, activeCell, selection, capo: p.document.capo,
+            return { ...createTabAnalysisState(scoreId), ...p, libraryEntry: action.entry ?? null, projectFileName: action.fileName ?? '',
+                scoreId, activeCell, selection, capo: p.document.capo,
                 suppliedHarmony: p.suppliedHarmony.map(entry => ({ ...entry, scoreId })), nextId: scoreId + 1 };
         }
+        case 'library-saved':
+        case 'library-renamed':
+            if (action.type === 'library-saved' && state.scoreId !== action.scoreId) return state;
+            if (state.libraryEntry?.id !== action.previous?.id || state.libraryEntry?.revision !== action.previous?.revision) return state;
+            return { ...state, libraryEntry: action.entry };
+        case 'library-deleted':
+            return state.libraryEntry?.id === action.id ? { ...state, libraryEntry: null, projectFileName: state.libraryEntry.name } : state;
         case 'set-project-reading':
             if (state.document !== action.document || (action.reading.mode === state.reading.mode
                 && (action.reading.ids === state.reading.ids || (!action.reading.ids.length && !state.reading.ids.length)))) return state;
@@ -202,7 +217,7 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             const draft = { source: imported.source, sourceName: action.type === 'load-example' ? action.name : state.sourceName };
             const change = action.type === 'load-example' ? { before: { source: state.source, sourceName: state.sourceName }, after: draft } : undefined;
             return {
-                ...commit(state, { document, documentName: draft.sourceName, ...draft,
+                ...commit(state, { document, documentName: draft.sourceName, ...draft, libraryEntry: null, projectFileName: '',
                     scoreId: nextId, originsRevision: nextId, suppliedHarmony: [],
                     selection: { start: 0, end: 0 }, activeCell: { momentId: first.id, string: 0 },
                     analyzedSource: imported.source, editorOpen: false, nextId: nextId + 1 }, change), diagnostics,
@@ -316,7 +331,8 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             const restoreDraft = expected?.source === state.source && expected.sourceName === state.sourceName;
             const draft = restoreDraft ? (undo ? draftChange?.before : draftChange?.after) : undefined;
             const inverse = snapshot(state, restoreDraft ? draftChange : undefined);
-            return { ...state, ...score, ...draft, reading: score.document === state.document ? state.reading : { ...state.reading, ids: [] },
+            return { ...state, ...score, ...draft, ...(score.scoreId !== state.scoreId && { libraryEntry: null, projectFileName: '' }),
+                reading: score.document === state.document ? state.reading : { ...state.reading, ids: [] },
                 diagnostics: [], context: { ...state.context, chord: null }, analysisStatus: state.analysis ? 'stale' : 'idle',
                 past: undo ? state.past.slice(0, -1) : [...state.past, inverse].slice(-100),
                 future: undo ? [inverse, ...state.future].slice(0, 100) : state.future.slice(1) };

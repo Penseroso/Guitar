@@ -17,6 +17,7 @@ import {
     reduceHarmonicWorkspaceState,
 } from '../../features/harmonic-workspace/state';
 import { ScaleModeWorkspace } from './scale/ScaleModeWorkspace';
+import { ProjectOpenControl, type OpenTabProject } from './scale/tab-analysis/ProjectOpenControl';
 import { TabAnalysisWorkspace } from './scale/tab-analysis/TabAnalysisWorkspace';
 import { createTabAnalysisState, reduceTabAnalysis } from '@/features/tab-analysis/state';
 import { ChoiceGroup } from './chord/ChoiceGroup';
@@ -98,7 +99,8 @@ export default function ClientApp() {
 
     // --- State: Scale Mode ---
     const [scaleWorkflow, setScaleWorkflow] = useState<'explore' | 'analyze'>('explore');
-    const projectReader = useRef<((file: File) => void) | null>(null);
+    const projectReader = useRef<OpenTabProject>(null);
+    const composing = useRef(false);
     // Owned above the conditional workspaces so mode switches retain the source and context.
     const [tabAnalysis, dispatchTabAnalysis] = useReducer(reduceTabAnalysis, undefined, createTabAnalysisState);
     const {
@@ -337,13 +339,15 @@ export default function ClientApp() {
     }, [mode, fingering, selectedKey]);
 
     return (
-        <div className="min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 overflow-x-hidden font-sans">
+        <div onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}
+            className="min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 overflow-x-hidden font-sans">
             <div className={`w-full ${mode === 'scale' && scaleWorkflow === 'explore' ? 'max-w-[1800px]' : 'max-w-6xl'} grid grid-cols-1 lg:grid-cols-12 gap-8 items-start`}>
-                <div className="col-span-1 lg:col-span-8"><WorkspaceHeader mode={mode} onProjectFile={mode === 'scale' && scaleWorkflow === 'analyze' ? undefined : file => {
-                    // Mount the TAB reader before handing this file to its normal validation and replacement flow.
-                    flushSync(() => { setMode('scale'); setScaleWorkflow('analyze'); setHarmonyReturnMode(null); });
-                    projectReader.current?.(file);
-                }} onModeChange={(next) => {
+                <div className="col-span-1 lg:col-span-8"><WorkspaceHeader mode={mode} projectControl={!(mode === 'scale' && scaleWorkflow === 'analyze') &&
+                    <ProjectOpenControl className="min-h-11 min-w-11 px-1 text-sm text-[var(--workspace-muted)] hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--workspace-focus)]"
+                        canUseProject={() => !composing.current} dispatch={dispatchTabAnalysis} onOpen={(project, name, entry) => {
+                            flushSync(() => { setMode('scale'); setScaleWorkflow('analyze'); setHarmonyReturnMode(null); });
+                            projectReader.current?.(project, name, entry);
+                        }} />} onModeChange={(next) => {
                     if (next === mode) return;
                     setHarmonyReturnMode(null);
                     if (next === 'chord') setChordFromHarmony(null);

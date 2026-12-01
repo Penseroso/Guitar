@@ -59,18 +59,21 @@ function enterSource(source = TAB_EXAMPLE) {
 describe('ClientApp tab analysis ownership boundary', () => {
     it('opens a project from each explorer and replaces the score only after confirmation', async () => {
         render(<ClientApp />);
-        const choose = () => screen.getByLabelText('Choose a TAB project file');
-        expect(screen.getByRole('button', { name: 'Open project' })).toBeTruthy();
+        const choose = () => screen.getByLabelText('Open a THE MODUS project file');
+        click('Open project');
         fireEvent.change(choose(), { target: { files: [] } });
+        click('Close');
         expect(screen.getByTestId('explored-scale')).toBeTruthy();
         click('Harmony');
         expect(screen.getByRole('button', { name: 'Open project' })).toBeTruthy();
         click('Chord');
+        click('Open project');
         const file = new File(['project'], 'exercise.modus.json');
         Object.defineProperty(file, 'text', { value: async () => encodeTabProject({ ...createTabAnalysisState(), documentName: 'Exercise' }) });
         fireEvent.change(choose(), { target: { files: [file] } });
-        const replace = await tab().findByRole('button', { name: 'Replace current project' });
-        expect(tab().getByText(/Untitled · 1 bar · 1 position/)).toBeTruthy();
+        const replace = await screen.findByRole('button', { name: 'Replace current project' });
+        expect(screen.getByTestId('chord-root')).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Tab analysis workspace' })).toBeNull();
         fireEvent.click(replace);
         expect(tab().getByText(/Exercise · 1 bar · 1 position/)).toBeTruthy();
     });

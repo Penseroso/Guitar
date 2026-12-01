@@ -99,3 +99,5 @@
 @media (max-width: 1000px) { .resultLayout { grid-template-columns: minmax(0, 1fr); gap: 28px; } .analysis { border-top: 1px solid var(--workspace-border); padding-top: 20px; } }
 @media (max-width: 600px) { .headingRow { margin-top: 20px; gap: 8px; } .contextBody { grid-template-columns: minmax(0, 1fr); } .contextSummary { flex-basis: calc(100% - 30px); } .context > summary::after { position: absolute; right: 0; top: 12px; } .context > summary { position: relative; padding-right: 20px; } .sourceInput { padding: 12px; font-size: 13px; } .inputFooter > .actions { width: 100%; justify-content: space-between; } .resultLayout { gap: 22px; } }
 @media (prefers-reduced-motion: reduce) { .workspace *, .workspace *::before, .workspace *::after { transition: none !important; scroll-behavior: auto !important; } }
+.libraryName { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--workspace-muted); }
+.libraryName input { max-width: 100%; min-height: 44px; width: 14em; padding: 6px 10px; border: 1px solid var(--workspace-border); border-radius: 4px; background: var(--workspace-panel); color: #f4f4f5; font: inherit; }

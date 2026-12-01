@@ -371,8 +371,8 @@ describe('project replacement', () => {
         const saved = encodeTabProject(createTabAnalysisState());
         render(<Harness/>);
         await parseInput(user);
-        const projectInput = screen.getByLabelText('Open a THE MODUS project file');
-        const open = (content: string) => fireEvent.change(projectInput, {
+        await user.click(screen.getByRole('button', { name: 'Open project' }));
+        const open = (content: string) => fireEvent.change(screen.getByLabelText('Open a THE MODUS project file'), {
             target: { files: [textFile('saved.modus.json', () => Promise.resolve(content))] },
         });
         open('{}');
@@ -382,6 +382,7 @@ describe('project replacement', () => {
         await screen.findByRole('button', { name: 'Replace current project' });
         await user.click(screen.getByRole('button', { name: 'Cancel' }));
         expect(onset(3)).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Open project' }));
         open(saved);
         await user.click(await screen.findByRole('button', { name: 'Replace current project' }));
         expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(true);
@@ -391,7 +392,6 @@ describe('project replacement', () => {
     it('protects uncommitted fraction, IME and chord inputs at the file controls', async () => {
         const user = userEvent.setup();
         render(<Harness/>);
-        const choose = vi.spyOn(screen.getByLabelText('Open a THE MODUS project file'), 'click');
         const open = screen.getByRole('button', { name: 'Open project' });
         await user.click(screen.getByRole('button', { name: 'Edit position 1, bar 1, string 1' }));
         const numerator = screen.getByRole('textbox', { name: 'Start numerator' }) as HTMLInputElement;
@@ -401,13 +401,16 @@ describe('project replacement', () => {
         expect(numerator.value).toBe('2');
         expect(document.activeElement).toBe(numerator);
         fireEvent.compositionEnd(numerator);
+        await user.click(screen.getByRole('button', { name: 'Save to library' }));
+        expect(screen.queryByRole('textbox', { name: 'Project name' })).toBeNull();
+        expect(document.activeElement).toBe(numerator);
         await user.click(open);
-        expect(choose).not.toHaveBeenCalled();
+        expect(screen.queryByRole('dialog')).toBeNull();
         await user.click(screen.getByRole('button', { name: 'Cancel start input' }));
         await user.click(screen.getByRole('button', { name: 'Close position editor' }));
         await user.click(screen.getByRole('button', { name: 'Add chord to selection' }));
         await user.click(open);
-        expect(choose).not.toHaveBeenCalled();
+        expect(screen.queryByRole('dialog')).toBeNull();
         expect(screen.getByRole('heading', { name: 'Add supplied chord' })).toBeTruthy();
     });
 });

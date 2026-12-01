@@ -46,6 +46,28 @@ describe('portable TAB project v1', () => {
         expect(edited.document!.moments).toHaveLength(4);
         expect(reduceTabAnalysis(edited, { type: 'undo' }).document).toEqual(loaded.document);
     });
+    it('keeps library identity local to the current score through edits, renames, deletes and replacement', () => {
+        const original = study();
+        const text = encodeTabProject(original);
+        const project = decodeTabProject(text);
+        const entry = { id: 'local', name: 'First study', revision: 1, updatedAt: 1 };
+        const saved = reduceTabAnalysis(original, { type: 'library-saved', previous: null, entry, scoreId: original.scoreId });
+        expect(encodeTabProject(saved)).toBe(text);
+        const edit = reduceTabAnalysis(saved, { type: 'insert-moment', afterId: saved.document!.moments[0].id });
+        expect(reduceTabAnalysis(edit, { type: 'undo' }).libraryEntry).toBe(entry);
+        const next = { ...entry, name: 'New title', revision: 2 };
+        const renamed = reduceTabAnalysis(edit, { type: 'library-renamed', previous: entry, entry: next });
+        expect(renamed.libraryEntry).toBe(next);
+        expect(reduceTabAnalysis(renamed, { type: 'library-renamed', previous: entry, entry })).toBe(renamed);
+        const detached = reduceTabAnalysis(renamed, { type: 'library-deleted', id: entry.id });
+        expect(detached.libraryEntry).toBeNull();
+        expect(detached.document).toBe(edit.document);
+        expect(detached.past).toBe(edit.past);
+        const opened = reduceTabAnalysis(renamed, { type: 'open-project', project, fileName: 'On disk' });
+        expect(opened.libraryEntry).toBeNull();
+        expect(reduceTabAnalysis(opened, { type: 'library-saved', previous: null, entry, scoreId: saved.scoreId })).toBe(opened);
+        expect(reduceTabAnalysis(opened, { type: 'open-project', project, entry }).libraryEntry).toBe(entry);
+    });
     it('recovers missing editor navigation from portable projects while preserving supplied positions', () => {
         const state = study();
         const [first, second, third] = state.document!.moments;
