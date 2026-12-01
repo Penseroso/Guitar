@@ -34,13 +34,15 @@ function chordEvidence(document: TabDocument, chords: readonly SuppliedChordRow[
         ...(noteIds.length ? { noteIds: [...new Set(noteIds)] } : {}) };
 }
 
-export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, selected, onToggleNote, onRevealEvidence, onSetKeyReference }: {
+export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, selected, sharedProgression, sharedMelody, onToggleNote, onRevealEvidence, onSetKeyReference }: {
     document: TabDocument;
     rows: readonly SuppliedChordRow[];
     mode: ChordPlacementMode;
     frame: TonalFrame | null;
     written?: TabAcrossBarsWrittenTimeSnapshot;
     selected: readonly string[];
+    sharedProgression?: ReturnType<typeof observeSuppliedProgression>;
+    sharedMelody?: ReturnType<typeof analyzeSuppliedMelody>;
     onToggleNote: (id: string) => void;
     onRevealEvidence?: (target: TabEvidenceTarget, origin: HTMLElement) => void;
     onSetKeyReference?: (frame: TonalFrame) => void;
@@ -48,10 +50,10 @@ export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, 
     const [progressionPage, setProgressionPage] = useState(0);
     const [selectionPage, setSelectionPage] = useState(0);
     const [melodyPage, setMelodyPage] = useState(0);
-    const progression = useMemo(() => observeSuppliedProgression(rows, mode, frame), [rows, mode, frame]);
+    const progression = useMemo(() => sharedProgression ?? observeSuppliedProgression(rows, mode, frame), [sharedProgression, rows, mode, frame]);
     const unassignedLabel = progression.conflict || progression.needsReview ? 'Chord placement unresolved' : 'No chord at onset';
-    const melody = useMemo(() => analyzeSuppliedMelody(document, progression, mode, selected, written),
-        [document, progression, mode, selected, written]);
+    const melody = useMemo(() => sharedMelody ?? analyzeSuppliedMelody(document, progression, mode, selected, written),
+        [sharedMelody, document, progression, mode, selected, written]);
     const progressionPageIndex = pageFor(progressionPage, progression.transitions.length);
     const visibleTransitions = useMemo(() => progression.transitions.slice(progressionPageIndex * PAGE_SIZE, (progressionPageIndex + 1) * PAGE_SIZE),
         [progression.transitions, progressionPageIndex]);

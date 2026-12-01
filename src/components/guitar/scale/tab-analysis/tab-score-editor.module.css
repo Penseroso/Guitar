@@ -51,6 +51,9 @@
 .cell[data-active="true"]::after { content: ''; position: absolute; pointer-events: none; height: 2px; width: 20px; left: calc(50% - 10px); bottom: 7px; background: #eee; }
 .fret { min-width: 20px; padding: 0 4px; background: var(--workspace-panel); font: 16px/24px ui-monospace, Consolas, monospace; text-align: center; }
 .fret[data-focused="true"] { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.chordDegree { position: absolute; bottom: 1px; left: 0; right: 0; pointer-events: none; text-align: center; font: 600 11px/12px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
+.cell[data-active="true"][data-harmony-role="true"]::after { bottom: 0; height: 1px; }
+.layerTools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--workspace-muted); font-size: 12px; }
 .technique { display: inline-block; max-width: 32px; overflow: hidden; vertical-align: super; font-size: 9px; line-height: 12px; color: var(--workspace-muted); white-space: nowrap; }
 .sustain { color: var(--workspace-muted); font-size: 13px; }
 .rest { color: var(--workspace-muted); font-size: 13px; font-style: italic; }

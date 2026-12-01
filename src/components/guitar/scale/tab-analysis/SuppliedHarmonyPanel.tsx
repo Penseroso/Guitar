@@ -19,7 +19,10 @@ import type { ProjectReading } from '@/features/tab-analysis/project';
 import type { TabAnalysisAction } from '@/features/tab-analysis/state';
 import { PageControls } from './PageControls';
 import { SuppliedHarmonyAnalysis } from './SuppliedHarmonyAnalysis';
-import type { TabEvidenceTarget } from './tab-evidence';
+import { resolveTabEvidence, type TabEvidenceTarget } from './tab-evidence';
+import type { ScoreHarmonyLayer } from './score-harmony-layer';
+import { observeSuppliedProgression } from '@/domain/tab/progression-observation';
+import { analyzeSuppliedMelody } from '@/domain/tab/supplied-melody';
 import shared from './written-time-panel.module.css';
 import styles from './supplied-harmony.module.css';
 
@@ -83,7 +86,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     onEdit: (action: TabAnalysisAction) => void;
     onRevealEvidence?: (target: TabEvidenceTarget, origin: HTMLElement) => void;
     requestedChord?: { id: string; request: number; origin?: HTMLButtonElement };
-    renderLayout?: (trigger: ReactNode, body: ReactNode, selectionActions: ReactNode) => ReactNode;
+    renderLayout?: (trigger: ReactNode, body: ReactNode, selectionActions: ReactNode, layer: ScoreHarmonyLayer | null, layerControl: ReactNode) => ReactNode;
     onSetKeyReference?: (frame: TonalFrame) => void;
     onChooseMelody?: (origin: HTMLButtonElement, read: (ids: string[]) => void) => void;
 }) {
@@ -95,8 +98,11 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const [notePage, setNotePage] = useState(0);
     const [error, setError] = useState<string | null>(null);
     const [readingOpen, setReadingOpen] = useState(false);
+    const [degreesVisible, setDegreesVisible] = useState(false);
+    const [closedLayerSource, setClosedLayerSource] = useState<{ document: TabDocument; rows: readonly SuppliedChordRow[] } | null>(null);
+    const [layerSubject, setLayerSubject] = useState<'chord' | 'melody'>('melody');
     const [openingSource, setOpeningSource] = useState<'trigger' | 'score'>('trigger');
-    const [handledRequest, setHandledRequest] = useState<{ id: string; request: number; accepted: boolean } | null>(null);
+    const [handledRequest, setHandledRequest] = useState<{ id: string; request: number; accepted: boolean; focusDetail: boolean } | null>(null);
     const [requestNotice, setRequestNotice] = useState<string | null>(null);
     const [melody, setMelody] = useState<{ document: TabDocument; ids: string[] }>({ document, ids: initialReading?.ids ?? [] });
     const currentMelody = melody.document === document ? melody : { document, ids: [] };
@@ -123,10 +129,54 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
         && (!!chosen?.placement || (readingOpen && currentMelody.ids.length > 0));
     const written = useMemo(() => observeWritten
         ? observeTabAcrossBarsWrittenTime(document, 1, { model: 'regular-bar-origins' }) : undefined, [document, observeWritten]);
-    const details = useMemo(() => open && chosen
+    const layerAvailable = !!renderLayout && mode === 'positions' && !draft;
+    const readingMelody = readingOpen && currentMelody.ids.length > 0;
+    const selectedMelody = readingMelody && layerSubject === 'melody';
+    const showChord = open || (layerAvailable && degreesVisible && !selectedMelody);
+    const details = useMemo(() => showChord && chosen
         ? describeSuppliedChord(document, chosen, references ?? { scale: null, frame: null }, written)
-        : null, [open, chosen, document, references, written]);
+        : null, [showChord, chosen, document, references, written]);
     const detailNotes = details?.notes ?? [];
+    // The details and score share the same interpretation, including ambiguous and unassigned notes.
+    const readProgression = !draft && readingOpen && entries.length > 0
+        && (open || (layerAvailable && degreesVisible && selectedMelody));
+    const frame = references?.frame ?? null;
+    const progression = useMemo(() => readProgression ? observeSuppliedProgression(rows, mode, frame) : null,
+        [readProgression, rows, mode, frame]);
+    const melodyReading = useMemo(() => progression ? analyzeSuppliedMelody(document, progression, mode, currentMelody.ids, written) : null,
+        [progression, document, mode, currentMelody.ids, written]);
+    const layer = useMemo<ScoreHarmonyLayer | null>(() => {
+        if (!layerAvailable || !degreesVisible) return null;
+        const notes = new Map<string, { name: string; chordName: string; degree: string | null }>();
+        const motions = new Map<string, { fromId: string; semitones: number }>();
+        let label: string;
+        if (selectedMelody && melodyReading) {
+            label = 'Selected melody';
+            for (const note of melodyReading.notes) {
+                if (note.chord) notes.set(note.id, { name: note.name, chordName: note.chord.chord.name, degree: note.degree });
+            }
+            for (const { from, to, semitones } of melodyReading.motions) {
+                motions.set(to.id, { fromId: from.id, semitones });
+            }
+        } else if (!selectedMelody && chosen?.chord && chosen.placement?.kind === 'positions' && details) {
+            label = chosen.chord.name;
+            for (const note of details.notes) {
+                notes.set(note.noteId, { name: note.name, chordName: label, degree: note.chordDegree });
+            }
+        } else return null;
+        const ids = new Set(notes.keys());
+        for (const [toId, { fromId }] of motions) { ids.add(fromId); ids.add(toId); }
+        return ids.size && resolveTabEvidence(document, { noteIds: [...ids] }) ? { label, notes, motions } : null;
+    }, [layerAvailable, degreesVisible, selectedMelody, melodyReading, chosen, details, document]);
+    const chordLayerAvailable = layerAvailable && !!chosen?.chord && chosen.placement?.kind === 'positions' && (!details || detailNotes.length > 0);
+    const melodyLayerAvailable = layerAvailable && readingMelody && entries.length > 0
+        && (!melodyReading || melodyReading.motions.length > 0 || melodyReading.notes.some(note => note.chord));
+    const hasLayerSource = selectedMelody ? melodyLayerAvailable : chordLayerAvailable;
+    // Keep the score switch reachable while the detail panel is closed, without running a hidden analysis.
+    const retainedSource = !open && closedLayerSource?.document === document && closedLayerSource.rows === rows;
+    const layerControl = (hasLayerSource || retainedSource)
+        ? <div className={styles.actions}><button type="button" className={shared.action} aria-pressed={degreesVisible}
+            onClick={() => setDegreesVisible(visible => !visible)}>Chord degrees</button></div> : null;
     const notePages = Math.ceil(detailNotes.length / PAGE_SIZE);
     const currentNotePage = Math.max(0, Math.min(notePage, notePages - 1));
     const selectedRange = selection.start === selection.end
@@ -136,21 +186,29 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const singleNoteRange = useMemo(() => selectedMoments.length > 0 && selectedMoments.every(moment => moment.notes.length === 1 && !moment.rest)
         ? selectedMoments.map(moment => moment.notes[0].id) : null, [selectedMoments]);
     const selectedNoteIds = useMemo(() => new Set(currentMelody.ids), [currentMelody.ids]);
-    const toggleMelodyNote = (id: string) => setMelody({
-        document, ids: selectedNoteIds.has(id) ? currentMelody.ids.filter(noteId => noteId !== id) : [...currentMelody.ids, id],
-    });
+    const toggleMelodyNote = (id: string) => {
+        setLayerSubject('melody');
+        setMelody({ document, ids: selectedNoteIds.has(id) ? currentMelody.ids.filter(noteId => noteId !== id) : [...currentMelody.ids, id] });
+    };
     const toggleReadings = () => {
         setReadingOpen(!readingOpen);
+        if (!readingOpen) setLayerSubject('melody');
         if (!readingOpen) requestAnimationFrame(() => {
             analysisHeading.current?.focus({ preventScroll: true });
             analysisHeading.current?.scrollIntoView?.({ block: 'nearest' });
         });
     };
-    const readSelectedMelody = (ids: string[]) => {
+    const readSelectedMelody = (ids: string[], origin: HTMLButtonElement) => {
+        setLayerSubject('melody');
         setMelody({ document, ids });
         setOpen(true);
         setOpeningSource('trigger');
         setReadingOpen(true);
+        if (layerAvailable && degreesVisible && entries.length && ids.length && onRevealEvidence) {
+            const first = resolveTabEvidence(document, { noteIds: ids })?.notes[0];
+            if (first) onRevealEvidence({ noteIds: [first.id] }, origin);
+            return;
+        }
         requestAnimationFrame(() => {
             const destination = analysisHeading.current ?? bodyHeading.current;
             destination?.focus({ preventScroll: true });
@@ -160,17 +218,18 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     if (requestedChord && (requestedChord.id !== handledRequest?.id || requestedChord.request !== handledRequest?.request)) {
         const row = rows.find(row => row.entry.id === requestedChord.id && row.entry.binding.kind === 'positions' && row.placement?.kind === 'positions');
         const accepted = !draft && !!row;
-        setHandledRequest({ id: requestedChord.id, request: requestedChord.request, accepted });
+        setHandledRequest({ id: requestedChord.id, request: requestedChord.request, accepted, focusDetail: !degreesVisible });
         if (accepted) {
             const positions = rows.filter(row => row.entry.binding.kind === 'positions').sort(compareRows);
             setOpen(true); setOpeningSource('score'); setMode('positions'); setChosenId(requestedChord.id);
+            setLayerSubject('chord');
             if (mode !== 'positions') { setMelody({ document, ids: [] }); setReadingOpen(false); }
             setListPage(Math.floor(positions.findIndex(row => row.entry.id === requestedChord.id) / PAGE_SIZE));
             setNotePage(0); setRequestNotice(null);
         } else setRequestNotice(draft ? 'Finish or cancel chord input first.' : 'This chord position is no longer available.');
     }
     useLayoutEffect(() => {
-        if (!handledRequest?.accepted) return;
+        if (!handledRequest?.accepted || !handledRequest.focusDetail) return;
         detailHeading.current?.focus({ preventScroll: true });
         detailHeading.current?.scrollIntoView?.({ block: 'nearest' });
     }, [handledRequest]);
@@ -181,6 +240,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     }, [bodyFocusRequest]);
     const closePanel = () => {
         if (draft || composing.current) return;
+        setClosedLayerSource(hasLayerSource ? { document, rows } : null);
         setOpen(false);
         const origin = openingSource === 'score' && requestedChord?.id === chosenId && requestedChord.request === handledRequest?.request ? requestedChord.origin : null;
         const destination = origin?.isConnected ? origin : toggle.current;
@@ -279,10 +339,13 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             edit(undefined, event.currentTarget);
         }}>Add chord to selection</button>
         {singleNoteRange && <button type="button" className={shared.action} aria-disabled={!!draft}
-            onClick={() => { if (!draft) readSelectedMelody(singleNoteRange); }}>Read selected melody</button>}
+            onClick={event => { if (!draft) readSelectedMelody(singleNoteRange, event.currentTarget); }}>Read selected melody</button>}
         {!singleNoteRange && onChooseMelody && selectedMoments.some(moment => !moment.rest && moment.notes.length > 0)
             && <button type="button" className={shared.action} aria-disabled={!!draft}
-                onClick={event => { if (!draft) onChooseMelody(event.currentTarget, readSelectedMelody); }}>Choose melody notes</button>}
+                onClick={event => {
+                    const origin = event.currentTarget;
+                    if (!draft) onChooseMelody(origin, ids => readSelectedMelody(ids, origin));
+                }}>Choose melody notes</button>}
     </div>;
     const body = <>
         {requestNotice && <p role="status">{requestNotice}</p>}
@@ -357,7 +420,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             {entries.length > 0 && <ul className={styles.rows} aria-label="Supplied chords">
                 {entries.slice(currentListPage * PAGE_SIZE, (currentListPage + 1) * PAGE_SIZE).map(row => <li key={row.entry.id}>
                     <button type="button" className={shared.action} aria-pressed={chosenId === row.entry.id} disabled={!!draft}
-                        onClick={() => { setChosenId(chosenId === row.entry.id ? null : row.entry.id); setNotePage(0); }}>
+                        onClick={() => { setChosenId(chosenId === row.entry.id ? null : row.entry.id); setLayerSubject('chord'); setNotePage(0); }}>
                         <strong>{row.chord?.name ?? row.entry.chord.root}</strong>
                         <span>{rangeLabel(row, document)}{!row.placement && ' · Review placement'}</span>
                     </button>
@@ -370,6 +433,12 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                     {onRevealEvidence && (chosen.placement?.kind === 'positions' || detailNotes.length > 0) && <button type="button" className={shared.action} data-evidence-action="true"
                         aria-label={`Show on tab: ${chosen.chord?.name ?? chosen.entry.chord.root}`}
                         onClick={event => onRevealEvidence(chosenEvidence(), event.currentTarget)}>Show on tab</button>}
+                    {chordLayerAvailable && onRevealEvidence && <button type="button" className={shared.action} data-evidence-action="true"
+                        onClick={event => {
+                            setDegreesVisible(true);
+                            setLayerSubject('chord');
+                            onRevealEvidence({ noteIds: [detailNotes[0].noteId] }, event.currentTarget);
+                        }}>Show degrees on tab</button>}
                     <button type="button" className={shared.action} onClick={() => edit(chosen)}>Edit chord</button>
                     <button type="button" className={shared.action}
                         onClick={() => {
@@ -416,11 +485,18 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                 <h3 ref={analysisHeading} tabIndex={-1} className={styles.analysisTitle}>Progression reading</h3>
                 <div className={styles.actions}>
                     <button type="button" className={shared.action} disabled={!singleNoteRange}
-                        onClick={() => { if (singleNoteRange) setMelody({ document, ids: singleNoteRange }); }}>Use single-note range</button>
+                        onClick={() => { if (singleNoteRange) { setLayerSubject('melody'); setMelody({ document, ids: singleNoteRange }); } }}>Use single-note range</button>
+                    {melodyLayerAvailable && melodyReading && onRevealEvidence && <button type="button" className={shared.action} data-evidence-action="true"
+                        onClick={event => {
+                            setDegreesVisible(true);
+                            setLayerSubject('melody');
+                            const first = melodyReading.notes.find(note => note.chord) ?? melodyReading.motions[0].from;
+                            onRevealEvidence({ noteIds: [first.id] }, event.currentTarget);
+                        }}>Show melody on tab</button>}
                     {currentMelody.ids.length > 0 && <button type="button" className={shared.action}
                         onClick={() => { setMelody({ document, ids: [] }); analysisHeading.current?.focus({ preventScroll: true }); }}>Clear melody</button>}
                 </div>
-                <SuppliedHarmonyAnalysis key={mode} document={document} rows={rows} mode={mode} frame={references?.frame ?? null}
+                <SuppliedHarmonyAnalysis key={mode} document={document} rows={rows} mode={mode} frame={frame} sharedProgression={progression ?? undefined} sharedMelody={melodyReading ?? undefined}
                     onRevealEvidence={onRevealEvidence}
                     onSetKeyReference={onSetKeyReference}
                     written={written} selected={currentMelody.ids} onToggleNote={id => {
@@ -430,5 +506,5 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             </section>}
         </section>}
     </>;
-    return renderLayout ? renderLayout(trigger, body, selectionActions) : <div className={styles.progression}>{trigger}{body}</div>;
+    return renderLayout ? renderLayout(trigger, body, selectionActions, layer, layerControl) : <div className={styles.progression}>{trigger}{body}</div>;
 }

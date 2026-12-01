@@ -23,6 +23,8 @@ import harmonyStyles from './supplied-harmony.module.css';
 import acrossStyles from './across-bars-written-time.module.css';
 import timingStyles from './timing-inspection.module.css';
 import { getKeyName } from '@/domain/shared/keys';
+import { formatAccidentals } from '@/domain/shared/spelling';
+import type { ScoreHarmonyLayer } from './score-harmony-layer';
 import styles from './tab-score-editor.module.css';
 
 export interface TabActiveCell { momentId: string; string: number }
@@ -41,6 +43,12 @@ interface MelodyPicker {
 const cellKey = (cell: TabActiveCell) => `${cell.momentId}:${cell.string}`;
 const durationDetail = (duration?: TabFraction) => duration ? `duration ${duration.numerator}/${duration.denominator} quarter notes` : '';
 
+function describeMovement(semitones: number) {
+    if (semitones === 0) return 'same pitch';
+    const distance = Math.abs(semitones);
+    return `${semitones > 0 ? 'up' : 'down'} ${distance} semitone${distance === 1 ? '' : 's'}`;
+}
+
 function focusEvidenceElement(element?: HTMLElement | null, block: ScrollLogicalPosition = 'nearest') {
     element?.focus({ preventScroll: true });
     element?.scrollIntoView?.({ block, inline: 'nearest', behavior: 'instant' });
@@ -57,6 +65,17 @@ function techniquePresentation(note: TabNote, notes: ReadonlyMap<string, TabNote
         const mark = technique.notation ?? (technique.kind === 'hammer-on' ? 'h' : technique.kind === 'pull-off' ? 'p' : target && target.fret < note.fret ? '\\' : '/');
         return { mark, detail: `${technique.kind}${target ? ` to fret ${target.fret}` : ''}` };
     });
+}
+
+// Panel-only changes should not rebuild the score grid when its reading has not changed.
+function ScoreSystems({ layer, renderSystems, tools, scoreFirst }: {
+    layer: ScoreHarmonyLayer | null;
+    renderSystems: (layer: ScoreHarmonyLayer | null) => React.ReactElement[];
+    tools: React.ReactElement;
+    scoreFirst: boolean;
+}) {
+    const systems = useMemo(() => renderSystems(layer), [layer, renderSystems]);
+    return <>{scoreFirst ? [systems[0], tools, ...systems.slice(1)] : [tools, ...systems]}</>;
 }
 
 export function TabScoreView({ document, selection, onSelect, extend, focusedNoteId,
@@ -755,7 +774,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                     onClose={closeTiming} />
             </div>}
         </div>;
-    const scoreSystems = systems.map((system, systemIndex) => {
+    const renderSystems = (layer: ScoreHarmonyLayer | null) => systems.map((system, systemIndex) => {
             const slots = system.flatMap<{ moment: TabMoment | null; index: number; measure: number }>(measure => measure.moments.length ? measure.moments.map(item => ({ ...item, measure: measure.number })) : [{ moment: null, index: -1, measure: measure.number }]);
             const template = `44px repeat(${slots.length}, minmax(44px, 1fr))`;
             const sheetStyle = { minWidth: 44 + slots.length * 44 + (onInsertMoment ? 22 : 0), paddingRight: onInsertMoment ? 22 : 0, '--score-columns': template } as React.CSSProperties;
@@ -763,6 +782,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             const lastIndex = slots.findLast(item => item.index >= 0)?.index ?? -1;
             const visibleAnnotations = annotations.filter(annotation => firstIndex >= 0 && annotation.start <= lastIndex && annotation.end >= firstIndex);
             const selectedAnnotation = currentAnnotation?.systemIndex === systemIndex ? currentAnnotation.annotation : null;
+            const annotationSteps = selectedSteps.size > 0;
+            const visibleSteps = annotationSteps || layer?.motions.size ? slots.flatMap(({ moment, index }, column) => {
+                const destination = moment && !annotationSteps ? moment.notes.find(note => layer?.motions.has(note.id)) : undefined;
+                const step = destination ? layer?.motions.get(destination.id)?.semitones : selectedSteps.get(index);
+                return step === undefined ? [] : [{ index, column, step }];
+            }) : [];
             const visibleChords = suppliedRows.flatMap(({ entry, chord, placement }) => {
                 if (!chord || placement?.kind !== 'positions' || placement.first > lastIndex || placement.last < firstIndex) return [];
                 const start = slots.findIndex(item => item.index >= placement.first && item.index <= placement.last);
@@ -920,10 +945,15 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             const isActive = current !== null && cellKey(current) === key;
                             const isEditing = draft !== null && cellKey(draft.cell) === key;
                             const valueLabel = note ? `fret ${note.fret}` : mute ? 'muted x' : tiedNote ? `tied fret ${tiedNote.fret}` : moment.rest ? 'rest' : 'empty';
-                            const label = `String ${string + 1}, onset ${index + 1}, ${valueLabel}${detail ? `; ${detail}` : ''}`;
+                            const relationship = note && layer?.notes.get(note.id);
+                            const degree = relationship?.degree ? formatAccidentals(relationship.degree) : null;
+                            const roleLabel = relationship && `${relationship.name}, ${degree ? `${relationship.chordName} degree ${degree}` : `outside ${relationship.chordName} formula`}`;
+                            const movement = !annotationSteps && note ? layer?.motions.get(note.id) : undefined;
+                            const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, detail, roleLabel,
+                                movement && describeMovement(movement.semitones)].filter(Boolean).join('; ');
                             return <div role="gridcell" aria-colindex={slotIndex + 2} aria-selected={isActive} className={styles.cell} key={key}
                                 data-active={isActive} data-selected={index >= lower && index <= upper} data-bar-start={startsBar}
-                                data-melody-picked={isMelodyNote || undefined}
+                                data-melody-picked={isMelodyNote || undefined} data-harmony-role={!!relationship || undefined}
                                 data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id))) || undefined}>
                                 <button ref={element => { if (element) buttons.current.set(key, element); else buttons.current.delete(key); }} type="button"
                                     className={styles.cellButton}
@@ -954,6 +984,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                             : tiedNote ? <span className={`${styles.fret} ${styles.sustain}`} aria-hidden="true">⌒{tiedNote.fret}</span>
                                                 : moment.rest && string === 0 ? <span className={`${styles.fret} ${styles.rest}`} aria-hidden="true">R</span>
                                                     : <span className={styles.empty} aria-hidden="true">·</span>}
+                                    {relationship && <span aria-hidden="true" className={styles.chordDegree}>{degree ?? '○'}</span>}
                                 </button>
                                 {isEditing && <input ref={input} type="text" inputMode="numeric" autoComplete="off" spellCheck={false}
                                     className={styles.editor} value={draft.text} data-empty={draft.text === ''} aria-label={`Fret for string ${string + 1}, onset ${index + 1}`}
@@ -970,15 +1001,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             </div>)}
                         </div>
                         </div>
-                        {slots.some(slot => selectedSteps.has(slot.index)) && <div className={styles.melodicSteps} role="group" aria-label="Melodic intervals in semitones">
+                        {visibleSteps.length > 0 && <div className={styles.melodicSteps} role="group" aria-label="Melodic intervals in semitones">
                             <small className={styles.insertionLabel} aria-hidden="true">Semitones</small>
-                            {slots.map(({ index }, column) => {
-                                const step = selectedSteps.get(index);
-                                if (step === undefined) return null;
-                                const direction = step > 0 ? 'up' : step < 0 ? 'down' : 'same pitch';
+                            {visibleSteps.map(({ index, column, step }) => {
                                 return <span key={index} style={{ gridColumn: column + 2 }} role="img"
-                                    aria-label={`Position ${index + 1}, ${direction}${step ? ` ${Math.abs(step)} semitones` : ''}`}>
-                                    {step > 0 ? '↑' : step < 0 ? '↓' : '='}{Math.abs(step)}
+                                    aria-label={`Position ${index + 1}, ${describeMovement(step)}`}>
+                                    {step > 0 ? '↑' : step < 0 ? '↓' : annotationSteps ? '=' : ''}{Math.abs(step)}
                                 </span>;
                             })}
                         </div>}
@@ -1026,7 +1054,9 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 </div>}
             </section>;
         });
-    const layout = (chordTrigger?: React.ReactNode, chordBody?: React.ReactNode, selectionActions?: React.ReactNode) => {
+    const layout = (chordTrigger?: React.ReactNode, chordBody?: React.ReactNode, selectionActions?: React.ReactNode,
+        suppliedLayer: ScoreHarmonyLayer | null = null, layerControl?: React.ReactNode) => {
+        const layer = choosingMelody ? null : suppliedLayer;
         const tools = <React.Fragment key="tools">
             <div className={timingStyles.readingTools} role="group" aria-label="TAB analysis tools" inert={!!choosingMelody}>
                 {patternActions}
@@ -1048,7 +1078,13 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             </div>}
         </React.Fragment>;
         return <>
-            {scoreFirst ? [scoreSystems[0], tools, ...scoreSystems.slice(1)] : [tools, ...scoreSystems]}
+            {layerControl && !choosingMelody && <div className={styles.layerTools} role="group" aria-label="Score harmony layer" {...readControls('harmony')}>
+                {layerControl}
+                {layer && <span>{layer.label}</span>}
+                {layer && Array.from(layer.notes.values()).some(note => note.degree === null) &&
+                    <span><span aria-hidden="true">○ </span>Outside formula</span>}
+            </div>}
+            <ScoreSystems renderSystems={renderSystems} layer={layer} tools={tools} scoreFirst={scoreFirst} />
             {scoreFooter}
             <div inert={!!choosingMelody}>
                 {chordBody && <div {...readControls('harmony')}>{chordBody}</div>}
