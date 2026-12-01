@@ -83,6 +83,16 @@ Each new bar starts with an editable placeholder. An empty score offers a fret-e
 Analyze appears when the score has pitched notes or supplied chords. Timing holds
 the notation checks and written-time view. Pointer-specific editing hints are available under Controls.
 
+My chords opens the progression when the score has supplied chords. The reading
+aligns selected pitches and chord degrees by source position. Selecting a pitch
+reveals its fret; selecting a movement reveals both endpoint frets. Chord detail
+shows degrees on the score and keeps the note list under Notes. Timing checks,
+written-time inspection and supplied-harmony readings share one detail area.
+
+A supplied score label can also open the matching fretted evidence. At that label's
+position the annotation lane shows the remaining chord alternatives. Other positions
+in the same supplied range retain their own observations.
+
 Each string row owns one continuous decorative line across the system, independently
 of cell state. Musical glyphs and the centered text area of native input mask only their
 text area; an empty input leaves its line visible. A pointer-transparent layer draws

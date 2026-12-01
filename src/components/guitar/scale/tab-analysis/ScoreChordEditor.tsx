@@ -35,8 +35,8 @@ export function ScoreChordEditor({ moment, position, range, existing, choices, f
     const chord = useMemo(() => parseTabChordSymbol(text), [text]);
     const comparison = useMemo(() => chord ? compareTabChordAtPosition(moment, chord) : null, [moment, chord]);
     const candidates = useMemo(() => {
-        if (existing) return [];
         if (choices) return choices;
+        if (existing) return [];
         const pitches = [...new Set(moment.notes.map(note => note.pitchClass))].sort((a, b) => a - b);
         return pitches.length < 2 || moment.notes.length < 3 ? [] : buildTabChordCandidates(pitches)
             .filter(candidate => candidate.match === 'exact').map(createTabCandidateFormatter(frame, 'chord-label'));

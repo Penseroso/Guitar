@@ -170,15 +170,23 @@ describe('explicit regular-bar-origin view integration', () => {
             expect(across().getAttribute('aria-pressed')).toBe('false');
         });
 
-    it('invalidates scope on an active-bar change and keeps Check timing independent', async () => {
+    it('replaces the cross-bar report with inspection and reopens on the current bar', async () => {
         const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(view()); await user.click(across());
         await user.click(screen.getByRole('button', { name: 'Check timing' }));
         expect(screen.getByRole('region', { name: 'Timing inspection' })).toBeTruthy();
-        expect(across().getAttribute('aria-pressed')).toBe('true');
+        expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
         await user.click(screen.getByRole('button', { name: /^Onset 1, bar 1:/ }));
         expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
         expect(screen.getByRole('region', { name: 'Timing inspection' })).toBeTruthy();
         await user.click(view()); expect(local().getAttribute('aria-pressed')).toBe('true');
         expect(within(panel()).getByRole('heading', { name: 'Bar 1' })).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Timing inspection' })).toBeNull();
+
+        await user.click(across());
+        await user.click(screen.getByRole('button', { name: /^Onset 2, bar 2:/ }));
+        expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
+        await user.click(view());
+        expect(local().getAttribute('aria-pressed')).toBe('true');
+        expect(within(panel()).getByRole('heading', { name: 'Bar 2' })).toBeTruthy();
     });
 });
