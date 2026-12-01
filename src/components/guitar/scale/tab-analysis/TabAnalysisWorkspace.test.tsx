@@ -3,6 +3,7 @@ import React, { useReducer } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createEmptyTabDocument } from '@/domain/tab/editing';
 import { createScaleRef } from '@/domain/scale/scale-ref';
 import { createTabAnalysisState, reduceTabAnalysis } from '@/features/tab-analysis/state';
 import { TabAnalysisWorkspace } from './TabAnalysisWorkspace';
@@ -14,13 +15,21 @@ beforeAll(() => {
     Object.defineProperty(HTMLElement.prototype, 'hidePopover', { configurable: true, value: function (this: HTMLElement) { this.setAttribute('popover', 'manual'); } });
 });
 const source = ['e|--0--1--0--|', 'B|--1--0--1--|', 'G|--0--0--0--|', 'D|--2--0--2--|', 'A|--3--2--3--|', 'E|-----3-----|'].join('\n');
-function Harness() {
-    const [state, dispatch] = useReducer(reduceTabAnalysis, undefined, createTabAnalysisState);
+function Harness({ initialState }: { initialState?: ReturnType<typeof createTabAnalysisState> }) {
+    const [state, dispatch] = useReducer(reduceTabAnalysis, initialState, value => value ?? createTabAnalysisState());
     return <TabAnalysisWorkspace state={state} dispatch={dispatch} exploredScale={createScaleRef('Diatonic Modes', 'Ionian', 0)} />;
 }
 const editor = () => screen.getByRole('textbox', { name: 'Paste TAB' });
 const score = () => screen.getByRole('region', { name: 'Tab score — onsets in order' });
 const onset = (index: number) => within(score()).getByRole('button', { name: new RegExp(`^Onset ${index},`) });
+async function openAnalysis(user: ReturnType<typeof userEvent.setup>) {
+    const trigger = screen.getByRole('button', { name: 'Analyze' });
+    if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger);
+}
+async function readPatterns(user: ReturnType<typeof userEvent.setup>) {
+    await openAnalysis(user);
+    await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+}
 async function parseInput(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Import TAB…' }));
     fireEvent.change(editor(), { target: { value: source } });
@@ -53,22 +62,23 @@ describe('score-first explicit analysis workflow', () => {
 
     it('keeps the original first grid before analysis controls while authoring and puts later systems after them', async () => {
         const user = userEvent.setup(); render(<Harness />);
-        const grid = screen.getByRole('grid');
-        const tools = screen.getByRole('group', { name: 'TAB analysis tools' });
-        expect(grid.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        for (let bar = 2; bar <= 5; bar++) await user.click(screen.getByRole('button', { name: '+ Add bar' }));
+        const [grid] = screen.getAllByRole('grid');
+        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Add chord to selection' })).toBeNull();
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
-        await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '5');
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
+        await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '5{Enter}');
+        await readPatterns(user);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No patterns found.');
         const [first, second] = screen.getAllByRole('grid');
+        const tools = screen.getByRole('group', { name: 'TAB analysis tools' });
         expect(first).toBe(grid);
         expect(first.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(tools.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it('opens position input from the score by keyboard and returns focus with Escape or Close', async () => {
-        const user = userEvent.setup(); render(<Harness />);
+        const user = userEvent.setup();
+        render(<Harness initialState={{ ...createTabAnalysisState(), document: createEmptyTabDocument() }} />);
         screen.getByRole('button', { name: 'String 1, onset 1, empty' }).focus();
         await user.tab({ shift: true });
         const trigger = screen.getByRole('button', { name: 'Edit position 1, bar 1, string 1' });
@@ -94,13 +104,14 @@ describe('score-first explicit analysis workflow', () => {
     });
     it('keeps keyboard focus through undo/redo when appending crosses a system boundary', async () => {
         const user = userEvent.setup(); render(<Harness />);
-        for (let index = 0; index < 4; index++) await user.click(screen.getByRole('button', { name: '+ Add bar' }));
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 5, empty' }));
+        await user.click(onset(8));
+        await user.click(screen.getByRole('button', { name: '+ Add bar' }));
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 9, empty' }));
         await user.keyboard('{Control>}z{/Control}');
-        expect(screen.queryByRole('region', { name: 'Tab score — bars 5–5' })).toBeNull();
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 4, empty' }));
+        expect(screen.queryByRole('region', { name: 'Tab score — bars 9–9' })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 8, empty' }));
         await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 5, empty' }));
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'String 1, onset 9, empty' }));
     });
     it('owns meter at a bar and edits barlines at the selected position with reversible keyboard actions', async () => {
         const user = userEvent.setup(); render(<Harness />);
@@ -127,18 +138,18 @@ describe('score-first explicit analysis workflow', () => {
         expect(screen.queryByText('Structure', { selector: 'summary' })).toBeNull();
         expect(screen.queryByText('Notation', { selector: 'summary', exact: false })).toBeNull();
     });
-    it('preserves mute-only imports and explains disabled analysis after replacing an analyzed score', async () => {
+    it('preserves mute-only imports and keeps timing available after replacing an analyzed score', async () => {
         const user = userEvent.setup(); render(<Harness />);
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
-        await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '5');
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '5{Enter}');
+        await readPatterns(user);
         await user.click(screen.getByRole('button', { name: 'Import TAB…' }));
         fireEvent.change(editor(), { target: { value: ['e|x--x|', 'B|----|', 'G|----|', 'D|----|', 'A|----|', 'E|----|'].join('\n') } });
         await user.click(screen.getByRole('button', { name: 'Import tab' }));
         expect(screen.getByRole('button', { name: 'String 1, onset 1, muted x' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'String 1, onset 2, muted x' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(true);
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No pitched notes to analyze. Notation stays editable.');
+        expect(screen.queryByRole('button', { name: 'Read TAB patterns' })).toBeNull();
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No pitched notes.');
     });
     it('integrates notation controls and native mute input without treating mute or rest as pitch', async () => {
         const user = userEvent.setup(); render(<Harness />);
@@ -148,8 +159,8 @@ describe('score-first explicit analysis workflow', () => {
         fireEvent.change(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), { target: { value: 'x' } });
         await user.keyboard('{Enter}');
         expect(screen.getByRole('button', { name: 'String 1, onset 1, muted x' })).toBeTruthy();
-        expect(screen.getByText('No pitched notes to analyze. Notation stays editable.')).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByText('No pitched notes.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Read TAB patterns' })).toBeNull();
         await user.click(screen.getByRole('button', { name: /^Edit position/ }));
         await user.click(screen.getByRole('button', { name: 'Rest' }));
         expect(screen.getByRole('button', { name: 'String 1, onset 2, rest' })).toBeTruthy();
@@ -158,7 +169,7 @@ describe('score-first explicit analysis workflow', () => {
         await user.click(screen.getByRole('button', { name: 'Bar 1 meter: unspecified' }));
         await user.click(screen.getByRole('button', { name: 'Next Time signature' }));
         expect(screen.getByRole('spinbutton', { name: 'Time signature' }).getAttribute('aria-valuetext')).toBe('2/4');
-        expect(screen.getByText(/TAB patterns follow score order. View written time to inspect notation/)).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Timing' })).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Undo' }));
         expect(screen.getByRole('spinbutton', { name: 'Time signature' }).getAttribute('aria-valuetext')).toBe('Unspecified');
         await user.click(screen.getByRole('button', { name: 'Redo' }));
@@ -177,7 +188,7 @@ describe('score-first explicit analysis workflow', () => {
         { steps: 9, majorName: 'Eb', minorName: 'D#' },
     ])('uses conventional tonic spelling when selecting and switching $minorName minor', async ({ steps, majorName, minorName }) => {
         const user = userEvent.setup(); render(<Harness />);
-        await user.click(screen.getByRole('button', { name: 'Add key for Roman / progression' }));
+        await user.click(screen.getByText('Context', { exact: true }));
         await user.click(screen.getByRole('button', { name: 'Set a key' }));
         await user.click(screen.getByRole('button', { name: 'Next Key mode' }));
         await user.click(screen.getByRole('button', { name: 'Key tonic C' }));
@@ -185,19 +196,22 @@ describe('score-first explicit analysis workflow', () => {
         fireEvent.keyDown(dial, { key: 'Home' });
         for (let i = 0; i < steps; i++) fireEvent.keyDown(dial, { key: 'ArrowRight' });
         fireEvent.keyDown(dial, { key: 'Enter' });
-        expect(screen.getByRole('button', { name: `Key: ${minorName} minor` })).toBeTruthy();
+        expect(within(screen.getByText('Context', { exact: true }).closest('summary')!).getByText(new RegExp(minorName + ' minor'))).toBeTruthy();
         expect(screen.getByRole('button', { name: `Key tonic ${minorName}` })).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Previous Key mode' }));
-        expect(screen.getByRole('button', { name: `Key: ${majorName} major` })).toBeTruthy();
+        expect(within(screen.getByText('Context', { exact: true }).closest('summary')!).getByText(new RegExp(majorName + ' major'))).toBeTruthy();
         expect(screen.getByRole('button', { name: `Key tonic ${majorName}` })).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Next Key mode' }));
-        expect(screen.getByRole('button', { name: `Key: ${minorName} minor` })).toBeTruthy();
+        expect(within(screen.getByText('Context', { exact: true }).closest('summary')!).getByText(new RegExp(minorName + ' minor'))).toBeTruthy();
         expect(screen.getByRole('button', { name: `Key tonic ${minorName}` })).toBeTruthy();
     });
     it('reveals the key prerequisite without assigning a key until the user explicitly sets one', async () => {
         const user = userEvent.setup(); render(<Harness />);
-        expect(screen.getByText(/No key supplied/)).toBeTruthy();
-        expect(screen.getByText('Free timing · Positions are not beats.')).toBeTruthy();
+        expect(screen.getByText('Context', { exact: true }).closest('summary')?.textContent).toMatch(/Standard/);
+        expect(screen.queryByRole('button', { name: 'Add key for Roman / progression' })).toBeNull();
+        expect(screen.queryByText('Free timing · Positions are not beats.')).toBeNull();
+        await parseInput(user);
+        await readPatterns(user);
         await user.click(screen.getByRole('button', { name: 'Add key for Roman / progression' }));
         await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Set a key' })));
         expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
@@ -212,16 +226,17 @@ describe('score-first explicit analysis workflow', () => {
         expect(patterns.closest('details')?.open).toBe(true);
         expect(screen.getByText('Minor · V–i, iv–i')).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Clear key' }));
-        expect(screen.getByRole('button', { name: 'Add key for Roman / progression' })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
     });
-    it('commits the first typed note when Read TAB patterns is clicked and rejects an invalid draft', async () => {
+    it('waits for the first committed fret before offering analysis and rejects an invalid edit', async () => {
         const user = userEvent.setup(); render(<Harness />);
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
         await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '12');
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(false);
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
+        await user.keyboard('{Enter}');
+        await readPatterns(user);
         expect(screen.getByRole('button', { name: 'String 1, onset 1, fret 12' })).toBeTruthy();
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No patterns found.');
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, fret 12' }));
         const input = screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' });
         await user.clear(input); await user.type(input, '37');
@@ -229,29 +244,27 @@ describe('score-first explicit analysis workflow', () => {
         await user.keyboard('{Escape}');
         expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(false);
     });
-    it('starts with one position, expands it freely and wraps only after the fourth bar', async () => {
+    it('starts with eight editable bars, inserts within a bar and appends a third system with one undo', async () => {
         const user = userEvent.setup(); render(<Harness />);
-        expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(1);
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(true);
-        expect(screen.queryByRole('region', { name: 'Selected passage analysis' })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Add position' })).toBeNull();
-        for (let i = 0; i < 4; i++) await user.click(screen.getByRole('button', { name: 'Insert position after onset 1' }));
-        expect(within(score()).getAllByRole('button', { name: /^Onset \d+, bar 1:/ })).toHaveLength(5);
+        expect(screen.getByRole('region', { name: 'Tab score — bars 1–4' })).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Tab score — bars 5–8' })).toBeTruthy();
+        expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(8);
+        expect(screen.queryByRole('button', { name: 'Timing' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Add chord to selection' })).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Insert position after onset 1' }));
+        expect(within(score()).getAllByRole('button', { name: /^Onset \d+, bar 1:/ })).toHaveLength(2);
+        expect(screen.getByText(/8 bars · 9 positions/)).toBeTruthy();
         await user.click(screen.getByRole('button', { name: '+ Add bar' }));
-        expect(screen.getByText(/2 bars · 6 positions/)).toBeTruthy();
-        await user.click(screen.getByRole('button', { name: '+ Add bar' }));
-        await user.click(screen.getByRole('button', { name: '+ Add bar' }));
-        expect(screen.getByText(/4 bars · 8 positions/)).toBeTruthy();
-        expect(screen.queryByRole('region', { name: 'Tab score — bars 5–5' })).toBeNull();
-        await user.click(screen.getByRole('button', { name: '+ Add bar' }));
-        expect(screen.getByRole('region', { name: 'Tab score — bars 5–5' })).toBeTruthy();
-        expect(screen.getByText(/5 bars · 9 positions/)).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Tab score — bars 9–9' })).toBeTruthy();
+        expect(screen.getByText(/9 bars · 10 positions/)).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Undo' }));
-        expect(screen.getByText(/4 bars · 8 positions/)).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Tab score — bars 9–9' })).toBeNull();
+        expect(screen.getByText(/8 bars · 9 positions/)).toBeTruthy();
     });
     it('deletes header-selected columns together and restores them with one Undo', async () => {
         const user = userEvent.setup(); render(<Harness />); await parseInput(user);
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await readPatterns(user);
         await user.click(onset(1));
         await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
         await user.keyboard('{Delete}');
@@ -286,9 +299,11 @@ describe('score-first explicit analysis workflow', () => {
     it('analyzes only on request, retains annotations on cursor movement and hides stale results', async () => {
         const user = userEvent.setup(); render(<Harness />); await parseInput(user);
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to read TAB patterns/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(true);
         expect(within(score()).queryByText('G7')).toBeNull();
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await readPatterns(user);
         expect(within(score()).getByText('G7')).toBeTruthy();
+        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(true);
         await user.click(onset(2));
         expect(within(score()).getByText('G7')).toBeTruthy();
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
@@ -296,8 +311,10 @@ describe('score-first explicit analysis workflow', () => {
         const input = screen.getByRole('textbox', { name: 'Fret for string 1, onset 2' });
         await user.clear(input); await user.type(input, '2{Enter}');
         expect(within(score()).queryByText('G7')).toBeNull();
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Read TAB patterns again/);
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        const notice = screen.getByRole('status', { name: 'Analysis status' });
+        expect(notice.classList.contains('sr-only')).toBe(false);
+        expect(notice.textContent).toMatch(/Read TAB patterns again/);
+        await readPatterns(user);
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
     });
     it('analyzes the whole score regardless of cursor and requires an explicit key for progression', async () => {
@@ -307,7 +324,7 @@ describe('score-first explicit analysis workflow', () => {
         expect(screen.queryByRole('button', { name: 'Whole score' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Extend selection' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull();
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await readPatterns(user);
         expect(within(score()).getByText('G7')).toBeTruthy();
         expect(within(score()).getAllByText('C')).toHaveLength(2);
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
@@ -315,7 +332,7 @@ describe('score-first explicit analysis workflow', () => {
         await user.click(screen.getByText('Context', { exact: true }));
         await user.click(screen.getByRole('button', { name: 'Set a key' }));
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Read TAB patterns again/);
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await readPatterns(user);
         expect(within(score()).getByText('V–I motion')).toBeTruthy();
     });
     it('loads an eight-bar example without analyzing and preserves it on failed import', async () => {
@@ -328,7 +345,7 @@ describe('score-first explicit analysis workflow', () => {
         await user.click(onset(1));
         expect(screen.queryByRole('button', { name: 'Delete selected columns' })).toBeNull();
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to read TAB patterns/);
-        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await readPatterns(user);
         await user.click(screen.getByRole('button', { name: 'Import TAB…' }));
         fireEvent.change(editor(), { target: { value: 'invalid tab' } });
         await user.click(screen.getByRole('button', { name: 'Import tab' }));
@@ -358,7 +375,7 @@ describe('score-first explicit analysis workflow', () => {
         render(<Harness />); const file = textFile('score.gp', async () => source); chooseFile(file);
         expect(file.text).not.toHaveBeenCalled();
         expect(screen.getByRole('alert').textContent).toMatch(/plain-text/);
-        expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(1);
+        expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(8);
     });
     it('cancels a file read so it cannot replace newer input', async () => {
         const user = userEvent.setup(); render(<Harness />);
@@ -425,6 +442,8 @@ describe('project replacement', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
         await user.click(screen.getByRole('button', { name: 'Cancel start input' }));
         await user.click(screen.getByRole('button', { name: 'Close position editor' }));
+        await user.click(onset(1));
+        await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
         await user.click(screen.getByRole('button', { name: 'Add chord to selection' }));
         await user.click(open);
         expect(screen.queryByRole('dialog')).toBeNull();

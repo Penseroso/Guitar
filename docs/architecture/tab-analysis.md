@@ -7,8 +7,8 @@ selection indicators, hairline-separated results, shared tokens and 44px targets
 ## Document and state
 
 The committed TabDocument is independent of the ASCII import draft. The initial document
-has one measure with one empty position. Additional bars also start with one unknown
-position; neither document creation nor appending bars depends on system layout. Stable IDs identify positions and notes. Editing a draft or failing
+has eight measures with one empty position in each. Additional bars also start with one
+empty position. Creating or appending bars is independent of system layout. Stable IDs identify positions and notes. Editing a draft or failing
 to import preserves the score; successful import is an undoable replacement. Imported notes
 retain source positions; authored/edited notes do not receive fictitious ASCII coordinates.
 The parent owns the score, active cell, selection and history across workflow switches.
@@ -79,10 +79,9 @@ appends one measure and focuses its first position. The selected position's inli
 Edit trigger opens a contextual editor beside that position to add/remove its following
 barline. Dense systems scroll inside the score viewport,
 including on mobile, with 44px input targets and no horizontal page overflow.
-The single initial position is an editable placeholder. The default UI labels free timing and states
-that positions are not beats. If notation is supplied, it explicitly says the analysis
-preserves but does not interpret timing, ties or pitch gestures. Header dots and
-pointer-specific hints supplement direct score affordances.
+Each new bar starts with an editable placeholder. An empty score offers a fret-entry hint.
+Analyze appears when the score has pitched notes or supplied chords. Timing holds
+the notation checks and written-time view. Pointer-specific editing hints are available under Controls.
 
 Each string row owns one continuous decorative line across the system, independently
 of cell state. Musical glyphs and the centered text area of native input mask only their
@@ -145,15 +144,13 @@ redesign remain outside P0.
 
 ## Explicit analysis and score annotations
 
-The score-first UI has one Analyze action, which snapshots the entire committed score
-and context regardless of the cursor or selection. No separate scope buttons or selection
-toolbar are exposed; the visible selection is for direct score editing. Selection-scoped
-analysis remains supported by the domain reducer.
-The first valid numeric draft can be committed by clicking Analyze directly. Invalid
-drafts disable Analyze. Cursor movement preserves the snapshot. Score, instrument or
-context changes make it stale and hide annotations until Analyze runs again; undo/redo
-also require reanalysis. Text import alone does not analyze. Failed imports preserve
-both the existing score and a fresh snapshot.
+Analyze opens the available tools. Patterns takes a snapshot of the whole committed
+score and its context. An explicit multi-position selection offers chord and melody
+actions at the selected system. Selection-scoped analysis is also available in the domain reducer.
+Committing the first pitched note exposes Analyze. Cursor movement preserves the snapshot.
+Score, instrument and context changes hide stale annotations until Patterns runs again.
+Undo and redo also require a new reading. Text import alone does not analyze.
+Failed imports preserve the existing score and its fresh snapshot.
 
 Annotations attach to stable score positions: observed simultaneous chord matches,
 conditional Roman numerals, supplied reference scale, double-stop intervals, melodic
@@ -295,7 +292,7 @@ deferred items. P1 acceptance: GO; no P2 analysis or sounding-timeline work star
 ## P2 notation inspection
 
 `inspectTabTiming` is a read-only notation/structure check, independent of Analyze.
-Check timing is opt-in above the score. No meter, offset, length, rest or performance
+Check timing is opt-in under Timing. No meter, offset, length, rest or performance
 is inferred, and missing timing never disables the existing order-only analyzer.
 
 The inspection separates `none` (free timing), `some` (one or more numerical timing

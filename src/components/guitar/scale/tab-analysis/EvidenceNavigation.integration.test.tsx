@@ -73,6 +73,7 @@ const movementRow = () => within(screen.getByRole('list', { name: 'Melody moveme
 const start = () => screen.getByRole('textbox', { name: 'Start numerator' }) as HTMLInputElement;
 const edit = () => screen.getByRole('button', { name: /^Edit position 4,/ });
 async function openMelody(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Analyze' }));
     await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
     await user.click(screen.getByRole('button', { name: /^Read progression/ }));
     await user.click(screen.getByRole('button', { name: 'Use single-note range' }));
@@ -94,6 +95,7 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
         [1, 0, 0, 0, 2, 3].forEach((fret, string) => { score = setTabFret(score, position, string, fret, `note-${string}`); });
         render(<Harness initial={score} withHarmony={false}/>);
         const before = state();
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
         await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
         await user.click(screen.getByRole('button', { name: 'G7, chord annotation' }));
         expect(screen.getByRole('dialog', { name: 'Chord at position 1' })).toBeTruthy();
@@ -272,6 +274,7 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
             { id: 'am', scoreId: 0, chord: { root: 'A', chordId: 'minor' }, binding: time('4', '6') },
         ];
         render(<Harness initial={score} suppliedChords={entries}/>);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
         await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
         await user.click(screen.getByRole('button', { name: 'By written time' }));
         const list = within(screen.getByRole('list', { name: 'Supplied chords' }));
@@ -304,6 +307,8 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
 
     it('reveals carry-in by its owning ID and keeps the observed bar and time cursor unchanged', async () => {
         const user = userEvent.setup(); render(<Harness initial={carryInFixture()} withHarmony={false}/>);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
+        await user.click(screen.getByRole('button', { name: 'Timing' }));
         await user.click(screen.getByRole('button', { name: 'View written time' }));
         await user.click(screen.getByRole('button', { name: /^Across full bars/ }));
         const panel = screen.getByRole('region', { name: 'Written time' });
@@ -320,6 +325,8 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
 
     it('links a local written interval to its exact source without turning This bar into Across mode', async () => {
         const user = userEvent.setup(); render(<Harness initial={carryInFixture()} withHarmony={false}/>);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
+        await user.click(screen.getByRole('button', { name: 'Timing' }));
         await user.click(screen.getByRole('button', { name: 'View written time' }));
         const panel = screen.getByRole('region', { name: 'Written time' });
         const row = within(screen.getByRole('list', { name: 'Written notes' })).getAllByRole('listitem')[0];
@@ -334,6 +341,8 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
 
     it('reveals both complete-point sources across the bar boundary without merging duplicate pitches', async () => {
         const user = userEvent.setup(); render(<Harness initial={carryInFixture()} withHarmony={false}/>);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
+        await user.click(screen.getByRole('button', { name: 'Timing' }));
         await user.click(screen.getByRole('button', { name: 'View written time' }));
         await user.click(screen.getByRole('button', { name: /^Across full bars/ }));
         const panel = screen.getByRole('region', { name: 'Written time' });
@@ -405,6 +414,7 @@ describe('P5.2 task entry and optional key completion', () => {
             value: ['e|---|', 'B|0-1|', 'G|---|', 'D|---|', 'A|---|', 'E|---|'].join('\n'),
         } });
         await user.click(screen.getByRole('button', { name: 'Import tab' }));
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
         await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
         const panel = screen.getByRole('region', { name: 'Supplied chord progression' });
         expect(document.activeElement).toBe(within(panel).getByRole('heading', { name: 'My chords' }));
@@ -449,6 +459,10 @@ describe('P5.2 task entry and optional key completion', () => {
     it('keeps reading actions before the score and their expanded details after its first grid', async () => {
         const user = userEvent.setup(); render(<Harness/>);
         const grid = screen.getByRole('grid', { name: 'Editable tab' });
+        const analyze = screen.getByRole('button', { name: 'Analyze' });
+        expect(screen.queryByRole('button', { name: 'View written time' })).toBeNull();
+        await user.click(analyze);
+        await user.click(screen.getByRole('button', { name: 'Timing' }));
         for (const name of ['Read TAB patterns', 'View written time', 'Check timing']) {
             expect(screen.getByRole('button', { name }).compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         }
@@ -468,6 +482,35 @@ describe('P5.2 task entry and optional key completion', () => {
         expect(document.activeElement).toBe(screen.getByRole('button', { name: 'View written time' }));
     });
 
+    it('dismisses each disclosure’s results on collapse without changing the score or running a new reading', async () => {
+        const user = userEvent.setup();
+        render(<Harness/>);
+        const before = state();
+        const analyze = screen.getByRole('button', { name: 'Analyze' });
+        await user.click(analyze);
+        await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
+        const timing = screen.getByRole('button', { name: 'Timing' });
+        await user.click(timing);
+        await user.click(screen.getByRole('button', { name: 'View written time' }));
+        await user.click(screen.getByRole('button', { name: 'Check timing' }));
+        expect(screen.getByRole('region', { name: 'Written time' })).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Timing inspection' })).toBeTruthy();
+        await user.click(timing);
+        expect(document.activeElement).toBe(timing);
+        expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Timing inspection' })).toBeNull();
+        expect(screen.getByRole('region', { name: 'Supplied chord progression' })).toBeTruthy();
+        await user.click(analyze);
+        expect(document.activeElement).toBe(analyze);
+        expect(screen.queryByRole('region', { name: 'Supplied chord progression' })).toBeNull();
+        await user.click(analyze);
+        await user.click(screen.getByRole('button', { name: 'Timing' }));
+        expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Timing inspection' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Supplied chord progression' })).toBeNull();
+        expect(state()).toEqual(before);
+    });
+
     it('cancels optional key entry with Escape while preserving its result and selected melody', async () => {
         const user = userEvent.setup(); render(<Harness withoutFrame/>); await openMelody(user);
         const before = state(); const movement = movementRow();
@@ -481,8 +524,24 @@ describe('P5.2 task entry and optional key completion', () => {
 });
 
 describe('P5.3 score entry', () => {
+    it('shows range actions beside the active system only while multiple columns are selected', async () => {
+        const user = userEvent.setup();
+        render(<Harness initial={createEmptyTabDocument(8, 8)} withHarmony={false}/>);
+        const secondSystem = screen.getByRole('grid', { name: 'Editable tab, bars 5–8' });
+        const range = () => screen.queryByRole('group', { name: 'Selected TAB range' });
+        expect(range()).toBeNull();
+        await user.click(screen.getByRole('button', { name: /^Onset 4,/ }));
+        await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+        expect(secondSystem.compareDocumentPosition(range()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: /^Onset 5,/ }));
+        expect(range()).toBeNull();
+        await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+        expect(range()!.compareDocumentPosition(secondSystem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it('captures the current range for a positional chord and records one undoable save', async () => {
         const user = userEvent.setup(); render(<Harness withHarmony={false} initial={carryInFixture()}/>);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
         await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
         await user.click(screen.getByRole('button', { name: 'By written time' }));
         await user.click(screen.getByRole('button', { name: /^Onset 2,/ }));
@@ -502,7 +561,7 @@ describe('P5.3 score entry', () => {
         expect(state().past).toHaveLength(before.past.length + 1);
         expect(state().document).toEqual(before.document);
         expect(screen.getByRole('button', { name: 'By written time' }).getAttribute('aria-pressed')).toBe('true');
-        expect(document.activeElement).toBe(shortcut);
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add chord' }));
         await user.click(screen.getByRole('button', { name: 'Undo' }));
         expect(state().suppliedHarmony).toHaveLength(0);
         await user.click(screen.getByRole('button', { name: 'Redo' }));
@@ -586,9 +645,9 @@ describe('P5.3 score entry', () => {
 
     it('leaves the grid intact while an unapplied fret blocks score shortcuts', async () => {
         const user = userEvent.setup(); render(<Harness/>);
-        await user.click(cell(2, 2));
+        await user.click(cell(1, 2));
+        await user.keyboard('{Escape}{Shift>}{ArrowRight}{/Shift}12');
         const input = screen.getByRole('textbox', { name: 'Fret for string 2, onset 2' }) as HTMLInputElement;
-        await user.clear(input); await user.type(input, '12');
         const before = state();
         for (const name of ['Add chord to selection', 'Read selected melody']) {
             await user.click(screen.getByRole('button', { name }));

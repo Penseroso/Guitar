@@ -67,6 +67,11 @@ function Harness({ initial = completeFixture() }: { initial?: TabDocument }) {
     </>;
 }
 
+async function openTiming(user: ReturnType<typeof userEvent.setup>, score: React.ReactElement) {
+    render(score);
+    await user.click(screen.getByRole('button', { name: 'Timing' }));
+}
+
 const readState = () => JSON.parse(screen.getByTestId('written-integration-state').textContent!);
 const view = () => screen.getByRole('button', { name: 'View written time' });
 const panel = () => screen.getByRole('region', { name: 'Written time' });
@@ -79,7 +84,7 @@ const close = () => within(panel()).getByRole('button', { name: 'Close written t
 
 describe('written-time view integration with the canonical TAB editor', () => {
     it('is opt-in and treats complete empty note ownership as no written notes, without a sounding claim', async () => {
-        const user = userEvent.setup(); render(<Harness initial={createEmptyTabDocument()}/>);
+        const user = userEvent.setup(); await openTiming(user, <Harness initial={{ ...createEmptyTabDocument(), meter: { numerator: 4, denominator: 4 } }}/>);
         const before = readState();
         expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
         expect(view().getAttribute('aria-expanded')).toBe('false');
@@ -95,7 +100,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it('queries exact half-open endpoints and a known in-range gap without editing the score or selection', async () => {
-        const user = userEvent.setup(); render(<Harness/>); const before = readState();
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); const before = readState();
         await user.click(view());
         expect(within(panel()).getByText('1 written note at this point')).toBeTruthy();
         await user.click(within(panel()).getByText('Details', { exact: true }));
@@ -117,7 +122,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
         const user = userEvent.setup(); let initial = completeFixture();
         initial = setTabDuration(initial, initial.moments[0].id, 0, { numerator: 2, denominator: 1 });
         delete initial.moments[1].notes[0].duration;
-        render(<Harness initial={initial}/>); const before = readState(); await user.click(view());
+        await openTiming(user, <Harness initial={initial}/>); const before = readState(); await user.click(view());
         expect(within(panel()).getByText('Timing incomplete')).toBeTruthy();
         expect(within(panel()).getByText('1 of 2 notes timed')).toBeTruthy();
         expect(within(within(panel()).getByRole('list', { name: 'Written notes' })).getAllByRole('listitem')).toHaveLength(1);
@@ -142,7 +147,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
 
     it('keeps every point partial when a source onset is unknown', async () => {
         const user = userEvent.setup(); const initial = completeFixture(); delete initial.moments[1].beatOffset;
-        render(<Harness initial={initial}/>); const before = readState(); await user.click(view());
+        await openTiming(user, <Harness initial={initial}/>); const before = readState(); await user.click(view());
         expect(within(panel()).getByText('More timing needed at this point')).toBeTruthy();
         await user.click(nextPoint());
         expect(within(panel()).getByText('More timing needed at this point')).toBeTruthy();
@@ -155,7 +160,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
         const user = userEvent.setup(); let initial = completeFixture();
         initial = setTabDuration(initial, initial.moments[0].id, 0, { numerator: 2, denominator: 1 });
         delete initial.moments[1].notes[0].duration;
-        render(<Harness initial={initial}/>); const before = readState(); await user.click(view());
+        await openTiming(user, <Harness initial={initial}/>); const before = readState(); await user.click(view());
         await user.click(edit());
         fireEvent.compositionStart(start()); fireEvent.change(start(), { target: { value: '2' } });
         await user.click(nextPoint()); await user.click(close());
@@ -179,7 +184,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it('pages interval details without adding history or moving the score selection', async () => {
-        const user = userEvent.setup(); render(<Harness initial={denseFixture()}/>); const before = readState();
+        const user = userEvent.setup(); await openTiming(user, <Harness initial={denseFixture()}/>); const before = readState();
         await user.click(view());
         const next = within(panel()).getByRole('button', { name: 'Next written notes page' });
         const previous = within(panel()).getByRole('button', { name: 'Previous written notes page' });
@@ -195,7 +200,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it.each(['12', '37'])('protects the %s fret draft from View and actions in an existing written-time panel', async text => {
-        const user = userEvent.setup(); render(<Harness/>);
+        const user = userEvent.setup(); await openTiming(user, <Harness/>);
         await user.click(firstCell()); await user.keyboard(text); const before = readState();
         await user.click(view());
         expect(fret().value).toBe(text); expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
@@ -215,7 +220,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it('preserves unapplied fractions through pointer and native Shift+Tab/Enter requests before explicit cancellation', async () => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(edit());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(edit());
         await user.clear(start()); await user.type(start(), '2'); const before = readState();
         await user.click(view()); expect(start().value).toBe('2'); expect(document.activeElement).toBe(start());
         for (let index = 0; index < 60 && document.activeElement !== view(); index++) await user.tab({ shift: true });
@@ -228,7 +233,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it('does not queue View or move the point during fret or fractional IME composition', async () => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(firstCell());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(firstCell());
         fireEvent.compositionStart(fret()); fireEvent.change(fret(), { target: { value: '12' } });
         const before = readState(); await user.click(view());
         expect(fret().value).toBe('12'); expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
@@ -245,7 +250,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
 
     it.each(['Edit fixture note', 'Replace score', 'Retune fixture', 'Capo fixture', 'Undo fixture', 'Redo fixture'])(
         'invalidates the document snapshot after %s and requires an explicit new view', async action => {
-            const user = userEvent.setup(); render(<Harness/>);
+            const user = userEvent.setup(); await openTiming(user, <Harness/>);
             if (action === 'Undo fixture' || action === 'Redo fixture') await user.click(screen.getByRole('button', { name: 'Edit fixture note' }));
             if (action === 'Redo fixture') await user.click(screen.getByRole('button', { name: 'Undo fixture' }));
             await user.click(view()); expect(view().getAttribute('aria-expanded')).toBe('true');
@@ -263,7 +268,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     );
 
     it('keeps a view across a tonal-reference change but closes on active-bar changes', async () => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(view());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(view());
         await user.click(screen.getByRole('button', { name: 'Change frame' }));
         expect(panel()).toBeTruthy(); expect(view().getAttribute('aria-expanded')).toBe('true');
         await user.click(screen.getByRole('button', { name: /^Onset 3, bar 2:/ }));
@@ -278,7 +283,7 @@ describe('written-time view integration with the canonical TAB editor', () => {
     });
 
     it('closes on Escape from panel controls and returns focus to the explicit View action', async () => {
-        const user = userEvent.setup(); render(<Harness/>); const before = readState();
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); const before = readState();
         await user.click(view()); nextPoint().focus(); await user.keyboard('{Escape}');
         expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
         expect(document.activeElement).toBe(view()); expect(readState()).toEqual(before);

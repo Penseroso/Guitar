@@ -47,6 +47,11 @@ function Harness({ initial = fixture(), bar = 3 }: { initial?: TabDocument; bar?
             past: state.past.length, future: state.future.length })}</output>
     </>;
 }
+async function openTiming(user: ReturnType<typeof userEvent.setup>, score: React.ReactElement) {
+    render(score);
+    await user.click(screen.getByRole('button', { name: 'Timing' }));
+}
+
 const readState = () => JSON.parse(screen.getByTestId('across-state').textContent!);
 const view = () => screen.getByRole('button', { name: 'View written time' });
 const panel = () => screen.getByRole('region', { name: 'Written time' });
@@ -61,7 +66,7 @@ const start = () => screen.getByRole('textbox', { name: 'Start numerator' }) as 
 
 describe('explicit regular-bar-origin view integration', () => {
     it('defaults to This bar and does not project across bars until the user explicitly selects it', async () => {
-        const user = userEvent.setup(); const observe = vi.spyOn(projection, 'observeTabAcrossBarsWrittenTime'); render(<Harness/>);
+        const user = userEvent.setup(); const observe = vi.spyOn(projection, 'observeTabAcrossBarsWrittenTime'); await openTiming(user, <Harness/>);
         const before = readState(); await user.click(view());
         expect(local().getAttribute('aria-pressed')).toBe('true');
         expect(across().textContent).toBe('Across full bars · 4/4');
@@ -86,7 +91,7 @@ describe('explicit regular-bar-origin view integration', () => {
 
     it('leaves local written timing available without a meter and disables only the across-bars mode', async () => {
         const user = userEvent.setup(); const initial = fixture(); delete initial.meter;
-        const observe = vi.spyOn(projection, 'observeTabAcrossBarsWrittenTime'); render(<Harness initial={initial}/>);
+        const observe = vi.spyOn(projection, 'observeTabAcrossBarsWrittenTime'); await openTiming(user, <Harness initial={initial}/>);
         const before = readState(); await user.click(view());
         expect(within(panel()).getByText('Written timing')).toBeTruthy();
         expect(local().getAttribute('aria-pressed')).toBe('true'); expect((across() as HTMLButtonElement).disabled).toBe(true);
@@ -99,14 +104,14 @@ describe('explicit regular-bar-origin view integration', () => {
         const user = userEvent.setup(); let initial = setTabMeter(createEmptyTabDocument(2, 2), { numerator: 4, denominator: 4 });
         const first = initial.moments[0].id;
         initial = setTabDuration(setTabBeatOffset(setTabFret(initial, first, 0, 5, 'carry'), first, f(0)), first, 0, f(5));
-        render(<Harness initial={initial} bar={2}/>); const before = readState(); await user.click(view());
+        await openTiming(user, <Harness initial={initial} bar={2}/>); const before = readState(); await user.click(view());
         expect(within(panel()).getByText('No written notes')).toBeTruthy(); await user.click(across());
         expect(within(panel()).getByText('1 source note at this point')).toBeTruthy();
         expect(within(panel()).queryByText('No written notes')).toBeNull(); expect(readState()).toEqual(before);
     });
 
     it.each(['12', '37'])('protects the %s native draft from both scope buttons without auto-committing or cancelling', async text => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(view()); await user.click(across());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(view()); await user.click(across());
         await user.click(currentCell()); await user.keyboard(text); const before = readState();
         await user.click(local()); expect(fret().value).toBe(text); expect(document.activeElement).toBe(fret());
         expect(across().getAttribute('aria-pressed')).toBe('true');
@@ -122,7 +127,7 @@ describe('explicit regular-bar-origin view integration', () => {
     });
 
     it('requires explicit fraction resolution after pointer, keyboard and IME attempts to change scope', async () => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(view()); await user.click(edit());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(view()); await user.click(edit());
         fireEvent.compositionStart(start()); fireEvent.change(start(), { target: { value: '2' } });
         const before = readState(); await user.click(across());
         fireEvent.keyDown(across(), { key: ' ' }); fireEvent.click(across());
@@ -139,7 +144,7 @@ describe('explicit regular-bar-origin view integration', () => {
     });
 
     it('closes on Escape from persistent scope controls and always reopens in This bar', async () => {
-        const user = userEvent.setup(); render(<Harness/>); const before = readState();
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); const before = readState();
         await user.click(view()); await user.click(across()); expect(document.activeElement).toBe(across());
         await user.keyboard('{Escape}'); expect(screen.queryByRole('region', { name: 'Written time' })).toBeNull();
         expect(document.activeElement).toBe(view()); await user.click(view());
@@ -151,7 +156,7 @@ describe('explicit regular-bar-origin view integration', () => {
 
     it.each(['Edit fixture', 'Change meter', 'Retune fixture', 'Capo fixture', 'Replace score', 'Undo fixture', 'Redo fixture'])(
         'invalidates the across-bars report after %s and never revives it through history', async action => {
-            const user = userEvent.setup(); render(<Harness/>);
+            const user = userEvent.setup(); await openTiming(user, <Harness/>);
             if (action === 'Undo fixture' || action === 'Redo fixture') await user.click(screen.getByRole('button', { name: 'Edit fixture' }));
             if (action === 'Redo fixture') await user.click(screen.getByRole('button', { name: 'Undo fixture' }));
             await user.click(view()); await user.click(across());
@@ -166,7 +171,7 @@ describe('explicit regular-bar-origin view integration', () => {
         });
 
     it('invalidates scope on an active-bar change and keeps Check timing independent', async () => {
-        const user = userEvent.setup(); render(<Harness/>); await user.click(view()); await user.click(across());
+        const user = userEvent.setup(); await openTiming(user, <Harness/>); await user.click(view()); await user.click(across());
         await user.click(screen.getByRole('button', { name: 'Check timing' }));
         expect(screen.getByRole('region', { name: 'Timing inspection' })).toBeTruthy();
         expect(across().getAttribute('aria-pressed')).toBe('true');

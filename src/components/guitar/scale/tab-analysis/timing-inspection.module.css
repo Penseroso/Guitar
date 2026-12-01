@@ -1,5 +1,10 @@
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; }
 .readingTools { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; margin-bottom: 12px; font-size: 12px; }
+.disclosure { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 44px; background: none; border: 0; padding: 4px; color: var(--workspace-muted); font: inherit; cursor: pointer; }
+.disclosure::after { content: ''; width: 5px; height: 5px; border-right: 1px solid; border-bottom: 1px solid; transform: translateY(-1px) rotate(45deg); }
+.disclosure[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.disclosure:hover, .disclosure[aria-expanded="true"] { color: #fff; }
+.disclosure:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .selectionTools { border-top: 1px solid var(--workspace-border); color: var(--workspace-muted); font-size: 12px; }
 .melodyTools {
     position: fixed;

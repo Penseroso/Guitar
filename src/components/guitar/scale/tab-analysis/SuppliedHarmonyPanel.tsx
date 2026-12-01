@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { CHORD_REGISTRY_LIST } from '@/domain/chord/registry';
 import { resolveChord } from '@/domain/harmony/roman';
@@ -80,7 +80,9 @@ function compareRows(a: SuppliedChordRow, b: SuppliedChordRow) {
     return Number(!!right) - Number(!!left);
 }
 
-export function SuppliedHarmonyPanel({ document, selection, harmony, rows, references, onEdit, onRevealEvidence, requestedChord, renderLayout, onSetKeyReference, onChooseMelody, initialReading, onReadingChange }: {
+export function SuppliedHarmonyPanel({ document, selection, harmony, rows, references, onEdit, onRevealEvidence, requestedChord, renderLayout, onSetKeyReference, onChooseMelody, initialReading, onReadingChange, onReturnToScore, dismissRef }: {
+    onReturnToScore?: () => void;
+    dismissRef?: Ref<() => boolean>;
     initialReading?: ProjectReading;
     onReadingChange?: (document: TabDocument, reading: ProjectReading) => void;
     document: TabDocument;
@@ -122,6 +124,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const analysisHeading = useRef<HTMLHeadingElement>(null);
     const detailHeading = useRef<HTMLHeadingElement>(null);
     const bodyHeading = useRef<HTMLHeadingElement>(null);
+    const panelBody = useRef<HTMLElement>(null);
     const [bodyFocusRequest, setBodyFocusRequest] = useState(0);
     const meter = document.meter;
     const hasMeter = !!meter && isValidTabMeter(meter);
@@ -251,14 +254,23 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
         bodyHeading.current?.focus({ preventScroll: true });
         bodyHeading.current?.scrollIntoView?.({ block: 'nearest' });
     }, [bodyFocusRequest]);
+    const dismissProgression = () => {
+        if (draft || composing.current || panelBody.current?.querySelector('[data-project-draft]')) return false;
+        if (open) {
+            setClosedLayerSource(hasLayerSource ? { document, rows } : null);
+            setOpen(false);
+        }
+        return true;
+    };
+    useImperativeHandle(dismissRef, () => dismissProgression);
     const closePanel = () => {
-        if (draft || composing.current) return;
-        setClosedLayerSource(hasLayerSource ? { document, rows } : null);
-        setOpen(false);
+        if (!dismissProgression()) return;
         const origin = openingSource === 'score' && requestedChord?.id === chosenId && requestedChord.request === handledRequest?.request ? requestedChord.origin : null;
         const destination = origin?.isConnected ? origin : toggle.current;
-        destination?.focus({ preventScroll: true });
-        destination?.scrollIntoView?.({ block: 'nearest' });
+        if (destination) {
+            destination.focus({ preventScroll: true });
+            destination.scrollIntoView?.({ block: 'nearest' });
+        } else onReturnToScore?.();
     };
     const chosenEvidence = (): TabEvidenceTarget => chosen?.placement?.kind === 'positions'
         ? { momentIds: document.moments.slice(chosen.placement.first, chosen.placement.last + 1).map(moment => moment.id) }
@@ -338,31 +350,32 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     };
 
     const trigger = <button type="button" ref={toggle} className={shared.action} aria-expanded={open} disabled={draft !== null}
+        aria-label={`Read with my chords${rows.length ? ` · ${rows.length}` : ''}`}
         onClick={() => {
             if (open) closePanel();
             else { setOpen(true); setOpeningSource('trigger'); setBodyFocusRequest(previous => previous + 1); }
-        }}>Read with my chords{rows.length > 0 ? ` · ${rows.length}` : ''}</button>;
-    const selectionActions = selectedPositions && <div className={styles.actions} role="group" aria-label="Selected TAB range"
+        }}>My chords{rows.length > 0 ? ` · ${rows.length}` : ''}</button>;
+    const selectionActions = selectedPositions && selection.start !== selection.end && <div className={styles.actions} role="group" aria-label="Selected TAB range"
         onPointerDownCapture={event => { if (draft) event.preventDefault(); }}>
         <span>{selectedRange}</span>
-        <button type="button" className={shared.action} aria-disabled={!!draft} onClick={event => {
+        <button type="button" className={shared.action} aria-label="Add chord to selection" aria-disabled={!!draft} onClick={event => {
             if (draft) return;
             setOpen(true);
             setOpeningSource('trigger');
             edit(undefined, event.currentTarget);
-        }}>Add chord to selection</button>
-        {singleNoteRange && <button type="button" className={shared.action} aria-disabled={!!draft}
-            onClick={event => { if (!draft) readSelectedMelody(singleNoteRange, event.currentTarget); }}>Read selected melody</button>}
+        }}>Chord</button>
+        {singleNoteRange && <button type="button" className={shared.action} aria-label="Read selected melody" aria-disabled={!!draft}
+            onClick={event => { if (!draft) readSelectedMelody(singleNoteRange, event.currentTarget); }}>Melody</button>}
         {!singleNoteRange && onChooseMelody && selectedMoments.some(moment => !moment.rest && moment.notes.length > 0)
-            && <button type="button" className={shared.action} aria-disabled={!!draft}
+            && <button type="button" className={shared.action} aria-label="Choose melody notes" aria-disabled={!!draft}
                 onClick={event => {
                     const origin = event.currentTarget;
                     if (!draft) onChooseMelody(origin, ids => readSelectedMelody(ids, origin), currentMelody.ids);
-                }}>Choose melody notes</button>}
+                }}>Melody</button>}
     </div>;
     const body = <>
         {requestNotice && <p role="status">{requestNotice}</p>}
-        {open && <section aria-label="Supplied chord progression" className={styles.body} onKeyDown={event => {
+        {open && <section ref={panelBody} aria-label="Supplied chord progression" className={styles.body} onKeyDown={event => {
             if (event.key !== 'Escape' || event.nativeEvent.isComposing || composing.current) return;
             event.preventDefault();
             event.stopPropagation();

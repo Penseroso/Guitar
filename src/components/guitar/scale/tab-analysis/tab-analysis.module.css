@@ -43,7 +43,7 @@
 .capoControl output { min-width: 18px; color: #f4f4f5; }
 .capoControl input { min-width: 100px; min-height: 44px; flex: 1; accent-color: #e4e4e7; cursor: pointer; }
 .resultLayout { display: block; }
-.analysisToolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; margin: 8px 0 12px; }
+.workspace .analysisStatus { margin: 8px 0 12px; }
 .touchHint { display: none; }
 @media (hover: none), (pointer: coarse) { .desktopHint { display: none; } .touchHint { display: block; } }
 .notationRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; padding: 8px 4px; border-top: 1px solid var(--workspace-border); font-size: 12px; }
@@ -66,7 +66,8 @@
 .tabString { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 28px; background: linear-gradient(transparent calc(50% - .5px), #353535 calc(50% - .5px), #353535 calc(50% + .5px), transparent calc(50% + .5px)); }
 .fret { padding: 0 5px; background: var(--workspace-panel); font: 15px/23px ui-monospace, Consolas, monospace; }
 .fret[data-focused="true"] { text-decoration: underline; text-underline-offset: 3px; font-weight: 800; }
-.scoreTools { gap: 4px 16px; margin-top: 10px; justify-content: flex-start; }
+.scoreTools { gap: 4px; margin-top: 10px; justify-content: flex-start; }
+.scoreTools .disclosure { margin: 0 0 0 8px; }
 .noteList, .readings { margin: 12px 0; padding: 0; list-style: none; }
 .noteList { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .pitchSequence { display: flex; gap: 12px; max-width: 100%; overflow-x: auto; list-style: none; padding: 8px 0 12px; margin: 0; }
