@@ -20,7 +20,7 @@
 .insertions { min-height: 44px; user-select: none; }
 .insertionLabel { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: var(--workspace-panel); color: var(--workspace-muted); font-size: 10px; }
 .insertionSlot { position: relative; min-width: 44px; }
-.insertPosition { position: absolute; top: 0; right: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--workspace-muted); cursor: pointer; font: 14px/1 ui-monospace, Consolas, monospace; }
+.insertPosition { position: absolute; z-index: 1; top: 0; right: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--workspace-muted); cursor: pointer; font: 14px/1 ui-monospace, Consolas, monospace; }
 .insertPosition::before { content: ''; position: absolute; top: -6px; left: calc(50% - .5px); height: 12px; width: 1px; background: var(--workspace-border); pointer-events: none; }
 .insertPosition:hover, .insertPosition:focus-visible, .insertionSlot[data-current="true"] .insertPosition { color: #f4f4f5; }
 .insertPosition:hover::before, .insertPosition:focus-visible::before { background: var(--workspace-muted); }
@@ -36,9 +36,18 @@
 .stringLabel { display: flex; justify-content: center; align-items: center; min-height: 44px; font: 11px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
 .grid, .row { position: relative; }
 .row::before { content: ''; position: absolute; left: 44px; right: 0; top: 50%; height: 1px; background: #353535; z-index: 1; pointer-events: none; }
-.barlines { position: absolute; inset: 22px 0; display: grid; grid-template-columns: var(--score-columns); z-index: 2; pointer-events: none; }
-.measureRule { border-left: 1px solid #666; }
-.measureRule:last-child { border-right: 1px solid #666; }
+.barlines {
+    position: absolute;
+    /* Join the centers of the outer strings, including the bottom string's 1px stroke. */
+    inset: 22px 0 21px;
+    display: grid;
+    grid-template-columns: var(--score-columns);
+    color: var(--workspace-muted);
+    z-index: 2;
+    pointer-events: none;
+}
+.measureRule { border-inline-start: 2px solid currentColor; }
+.measureRule:last-child { border-inline-end: 2px solid currentColor; }
 .cell { position: relative; height: 44px; min-height: 44px; }
 .cell[data-selected="true"] { background-color: rgba(255,255,255,.025); }
 .cellButton { position: relative; z-index: 1; width: 100%; height: 44px; min-width: 44px; min-height: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 0; background: transparent; color: #f4f4f5; cursor: text; }

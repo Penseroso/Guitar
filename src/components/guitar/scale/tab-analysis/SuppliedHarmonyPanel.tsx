@@ -1,7 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Check, Crosshair, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { CHORD_REGISTRY_LIST } from '@/domain/chord/registry';
 import { resolveChord } from '@/domain/harmony/roman';
 import type { ChordRef, TonalFrame } from '@/domain/harmony/types';
@@ -80,7 +80,10 @@ function compareRows(a: SuppliedChordRow, b: SuppliedChordRow) {
     return Number(!!right) - Number(!!left);
 }
 
-export function SuppliedHarmonyPanel({ document, selection, harmony, rows, references, onEdit, onRevealEvidence, requestedChord, renderLayout, onSetKeyReference, onChooseMelody, initialReading, onReadingChange }: {
+export function SuppliedHarmonyPanel({ document, selection, harmony, rows, references, onEdit, onRevealEvidence, requestedChord, renderLayout, onSetKeyReference, onChooseMelody, initialReading, onReadingChange, onReturnToScore, dismissRef, onOpen }: {
+    onOpen?: () => void;
+    onReturnToScore?: () => void;
+    dismissRef?: Ref<() => boolean>;
     initialReading?: ProjectReading;
     onReadingChange?: (document: TabDocument, reading: ProjectReading) => void;
     document: TabDocument;
@@ -107,7 +110,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const [closedLayerSource, setClosedLayerSource] = useState<{ document: TabDocument; rows: readonly SuppliedChordRow[] } | null>(null);
     const [layerSubject, setLayerSubject] = useState<'chord' | 'melody'>('melody');
     const [openingSource, setOpeningSource] = useState<'trigger' | 'score'>('trigger');
-    const [handledRequest, setHandledRequest] = useState<{ id: string; request: number; accepted: boolean; focusDetail: boolean } | null>(null);
+    const [handledRequest, setHandledRequest] = useState<{ id: string; request: number; accepted: boolean; origin?: HTMLButtonElement } | null>(null);
     const [requestNotice, setRequestNotice] = useState<string | null>(null);
     const [melody, setMelody] = useState<{ document: TabDocument; ids: string[] }>({ document, ids: initialReading?.ids ?? [] });
     const currentMelody = melody.document === document ? melody : { document, ids: [] };
@@ -116,12 +119,17 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const composing = useRef(false);
     const toggle = useRef<HTMLButtonElement>(null);
     const add = useRef<HTMLButtonElement>(null);
+    const placementSummary = useRef<HTMLElement>(null);
+    const editButton = useRef<HTMLButtonElement>(null);
+    const returnAfterEdit = useRef<'edit' | 'add' | null>(null);
     const draftOrigin = useRef<HTMLButtonElement | null>(null);
     const editorHeading = useRef<HTMLHeadingElement>(null);
-    const analysisButton = useRef<HTMLButtonElement>(null);
+    const progressionButton = useRef<HTMLButtonElement>(null);
     const analysisHeading = useRef<HTMLHeadingElement>(null);
     const detailHeading = useRef<HTMLHeadingElement>(null);
     const bodyHeading = useRef<HTMLHeadingElement>(null);
+    const panelBody = useRef<HTMLElement>(null);
+    const pendingReveal = useRef<{ origin?: HTMLButtonElement } | null>(null);
     const [bodyFocusRequest, setBodyFocusRequest] = useState(0);
     const meter = document.meter;
     const hasMeter = !!meter && isValidTabMeter(meter);
@@ -135,7 +143,8 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     // Written chord roles belong to the selected overlap; the melody detail uses the note's onset.
     const selectedMelody = mode === 'positions' && readingMelody && layerSubject === 'melody';
     const showChord = open || (layerAvailable && degreesVisible && !selectedMelody);
-    const observeWritten = mode === 'written-time' && ((showChord && !!chosen?.placement) || (open && readingMelody));
+    const observeWritten = mode === 'written-time' && !draft && ((showChord && !!chosen?.placement)
+        || (open && readingOpen && entries.length > 0 && (readingMelody || !!onRevealEvidence)));
     const written = useMemo(() => observeWritten
         ? observeTabAcrossBarsWrittenTime(document, 1, { model: 'regular-bar-origins' }) : undefined, [document, observeWritten]);
     const details = useMemo(() => showChord && chosen
@@ -199,72 +208,100 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const singleNoteRange = useMemo(() => selectedMoments.length > 0 && selectedMoments.every(moment => moment.notes.length === 1 && !moment.rest)
         ? selectedMoments.map(moment => moment.notes[0].id) : null, [selectedMoments]);
     const selectedNoteIds = useMemo(() => new Set(currentMelody.ids), [currentMelody.ids]);
+    const rangeInReading = !!singleNoteRange && singleNoteRange.length === selectedNoteIds.size
+        && singleNoteRange.every(id => selectedNoteIds.has(id));
     const toggleMelodyNote = (id: string) => {
         setLayerSubject('melody');
         setMelody({ document, ids: selectedNoteIds.has(id) ? currentMelody.ids.filter(noteId => noteId !== id) : [...currentMelody.ids, id] });
     };
-    const toggleReadings = () => {
-        setReadingOpen(!readingOpen);
-        if (!readingOpen) setLayerSubject('melody');
-        if (!readingOpen) requestAnimationFrame(() => {
-            analysisHeading.current?.focus({ preventScroll: true });
-            analysisHeading.current?.scrollIntoView?.({ block: 'nearest' });
-        });
-    };
-    const readSelectedMelody = (ids: string[], origin: HTMLButtonElement) => {
+    const showReading = () => {
+        setChosenId(null);
+        setReadingOpen(true);
         setLayerSubject('melody');
+        setBodyFocusRequest(previous => previous + 1);
+    };
+    const hasPanelDraft = () => {
+        const draftElement = panelBody.current?.querySelector<HTMLElement>('[data-project-draft]');
+        if (!draft && !composing.current && !draftElement) return false;
+        if (!composing.current && draftElement && !draftElement.contains(draftElement.ownerDocument.activeElement)) {
+            const heading = draftElement.querySelector<HTMLElement>('[tabindex="-1"]');
+            heading?.focus({ preventScroll: true });
+            heading?.scrollIntoView?.({ block: 'nearest' });
+        }
+        return true;
+    };
+    const showChordList = () => {
+        if (hasPanelDraft()) return;
+        setReadingOpen(false);
+        setBodyFocusRequest(previous => previous + 1);
+    };
+    const readSelectedMelody = (ids: string[]) => {
+        if (hasPanelDraft()) return;
+        onOpen?.();
+        if (!entries.length && rows.length) switchMode(rows[0].entry.binding.kind);
         setMelody({ document, ids });
         setOpen(true);
         setOpeningSource('trigger');
-        setReadingOpen(true);
-        if (mode === 'positions' && layerAvailable && degreesVisible && entries.length && ids.length && onRevealEvidence) {
-            const first = resolveTabEvidence(document, { noteIds: ids })?.notes[0];
-            if (first) onRevealEvidence({ noteIds: [first.id] }, origin);
-            return;
-        }
-        requestAnimationFrame(() => {
-            const destination = analysisHeading.current ?? bodyHeading.current;
-            destination?.focus({ preventScroll: true });
-            destination?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
-        });
+        showReading();
     };
     if (requestedChord && (requestedChord.id !== handledRequest?.id || requestedChord.request !== handledRequest?.request)) {
         const row = rows.find(row => row.entry.id === requestedChord.id && row.entry.binding.kind === 'positions' && row.placement?.kind === 'positions');
         const accepted = !draft && !!row;
-        setHandledRequest({ id: requestedChord.id, request: requestedChord.request, accepted, focusDetail: !degreesVisible });
+        setHandledRequest({ ...requestedChord, accepted });
         if (accepted) {
             const positions = rows.filter(row => row.entry.binding.kind === 'positions').sort(compareRows);
             setOpen(true); setOpeningSource('score'); setMode('positions'); setChosenId(requestedChord.id);
-            setLayerSubject('chord');
-            if (mode !== 'positions') { setMelody({ document, ids: [] }); setReadingOpen(false); }
+            setLayerSubject('chord'); setDegreesVisible(true); setReadingOpen(false);
+            if (mode !== 'positions') setMelody({ document, ids: [] });
             setListPage(Math.floor(positions.findIndex(row => row.entry.id === requestedChord.id) / PAGE_SIZE));
             setNotePage(0); setRequestNotice(null);
         } else setRequestNotice(draft ? 'Finish or cancel chord input first.' : 'This chord position is no longer available.');
     }
     useLayoutEffect(() => {
-        if (!handledRequest?.accepted || !handledRequest.focusDetail) return;
-        detailHeading.current?.focus({ preventScroll: true });
-        detailHeading.current?.scrollIntoView?.({ block: 'nearest' });
+        if (handledRequest?.accepted) pendingReveal.current = { origin: handledRequest.origin };
     }, [handledRequest]);
     useLayoutEffect(() => {
+        if (!open || readingOpen || draft || !chosen) return;
+        const request = pendingReveal.current;
+        if (!request) return;
+        pendingReveal.current = null;
+        if (onRevealEvidence && details?.notes.length && request.origin?.isConnected) {
+            onRevealEvidence({ noteIds: [details.notes[0].noteId] }, request.origin);
+            return;
+        }
+        detailHeading.current?.focus({ preventScroll: true });
+        detailHeading.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [open, readingOpen, draft, chosen, details, onRevealEvidence, handledRequest]);
+    useLayoutEffect(() => {
         if (!bodyFocusRequest) return;
-        bodyHeading.current?.focus({ preventScroll: true });
-        bodyHeading.current?.scrollIntoView?.({ block: 'nearest' });
+        const target = analysisHeading.current ?? progressionButton.current ?? bodyHeading.current;
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView?.({ block: 'nearest' });
     }, [bodyFocusRequest]);
+    const dismissProgression = () => {
+        if (hasPanelDraft()) return false;
+        if (open) {
+            setClosedLayerSource(hasLayerSource ? { document, rows } : null);
+            setOpen(false);
+        }
+        return true;
+    };
+    useImperativeHandle(dismissRef, () => dismissProgression);
     const closePanel = () => {
-        if (draft || composing.current) return;
-        setClosedLayerSource(hasLayerSource ? { document, rows } : null);
-        setOpen(false);
+        if (!dismissProgression()) return;
         const origin = openingSource === 'score' && requestedChord?.id === chosenId && requestedChord.request === handledRequest?.request ? requestedChord.origin : null;
         const destination = origin?.isConnected ? origin : toggle.current;
-        destination?.focus({ preventScroll: true });
-        destination?.scrollIntoView?.({ block: 'nearest' });
+        if (destination) {
+            destination.focus({ preventScroll: true });
+            destination.scrollIntoView?.({ block: 'nearest' });
+        } else onReturnToScore?.();
     };
     const chosenEvidence = (): TabEvidenceTarget => chosen?.placement?.kind === 'positions'
         ? { momentIds: document.moments.slice(chosen.placement.first, chosen.placement.last + 1).map(moment => moment.id) }
         : { noteIds: detailNotes.map(note => note.noteId) };
 
     const edit = (row?: SuppliedChordRow, origin?: HTMLButtonElement) => {
+        setReadingOpen(false);
         const binding = row?.entry.binding;
         draftOrigin.current = origin ?? null;
         setError(null);
@@ -285,14 +322,21 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     };
     const cancel = () => {
         if (composing.current) return;
+        returnAfterEdit.current = draft?.id ? 'edit' : 'add';
         setDraft(null);
         setError(null);
+    };
+    useLayoutEffect(() => {
+        const back = returnAfterEdit.current;
+        if (draft || !back) return;
+        returnAfterEdit.current = null;
         const origin = draftOrigin.current;
         draftOrigin.current = null;
-        const destination = origin?.isConnected ? origin : add.current;
+        const placement = add.current?.closest('details')?.open ? add.current : placementSummary.current;
+        const destination = origin?.isConnected ? origin : (back === 'edit' ? editButton.current : null) ?? placement;
         destination?.focus({ preventScroll: true });
         if (origin) destination?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
-    };
+    }, [draft, chosen]);
     const update = (patch: Partial<Draft>) => {
         if (!draft) return;
         setError(null);
@@ -338,56 +382,74 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     };
 
     const trigger = <button type="button" ref={toggle} className={shared.action} aria-expanded={open} disabled={draft !== null}
+        aria-label={`Read with my chords${rows.length ? ` · ${rows.length}` : ''}`}
         onClick={() => {
             if (open) closePanel();
-            else { setOpen(true); setOpeningSource('trigger'); setBodyFocusRequest(previous => previous + 1); }
-        }}>Read with my chords{rows.length > 0 ? ` · ${rows.length}` : ''}</button>;
-    const selectionActions = selectedPositions && <div className={styles.actions} role="group" aria-label="Selected TAB range"
+            else {
+                onOpen?.();
+                setOpen(true); setOpeningSource('trigger'); setChosenId(null);
+                if (rows.length) {
+                    if (!entries.length) switchMode(rows[0].entry.binding.kind);
+                    showReading();
+                }
+                else { setReadingOpen(false); setBodyFocusRequest(previous => previous + 1); }
+            }
+        }}>My chords{rows.length > 0 ? ` · ${rows.length}` : ''}</button>;
+    const selectionActions = selectedPositions && selection.start !== selection.end && <div className={styles.actions} role="group" aria-label="Selected TAB range"
         onPointerDownCapture={event => { if (draft) event.preventDefault(); }}>
         <span>{selectedRange}</span>
-        <button type="button" className={shared.action} aria-disabled={!!draft} onClick={event => {
-            if (draft) return;
+        <button type="button" className={shared.action} aria-label="Add chord to selection" aria-disabled={!!draft} onClick={event => {
+            if (hasPanelDraft()) return;
+            onOpen?.();
             setOpen(true);
             setOpeningSource('trigger');
             edit(undefined, event.currentTarget);
-        }}>Add chord to selection</button>
-        {singleNoteRange && <button type="button" className={shared.action} aria-disabled={!!draft}
-            onClick={event => { if (!draft) readSelectedMelody(singleNoteRange, event.currentTarget); }}>Read selected melody</button>}
+        }}>Chord</button>
+        {singleNoteRange && <button type="button" className={shared.action} aria-label="Read selected melody" aria-disabled={!!draft}
+            onClick={() => { if (!draft) readSelectedMelody(singleNoteRange); }}>Melody</button>}
         {!singleNoteRange && onChooseMelody && selectedMoments.some(moment => !moment.rest && moment.notes.length > 0)
-            && <button type="button" className={shared.action} aria-disabled={!!draft}
+            && <button type="button" className={shared.action} aria-label="Choose melody notes" aria-disabled={!!draft}
                 onClick={event => {
                     const origin = event.currentTarget;
-                    if (!draft) onChooseMelody(origin, ids => readSelectedMelody(ids, origin), currentMelody.ids);
-                }}>Choose melody notes</button>}
+                    if (!hasPanelDraft()) onChooseMelody(origin, readSelectedMelody, currentMelody.ids);
+                }}>Melody</button>}
     </div>;
     const body = <>
         {requestNotice && <p role="status">{requestNotice}</p>}
-        {open && <section aria-label="Supplied chord progression" className={styles.body} onKeyDown={event => {
+        {open && <section ref={panelBody} aria-label="Supplied chord progression" className={styles.body} onKeyDown={event => {
             if (event.key !== 'Escape' || event.nativeEvent.isComposing || composing.current) return;
             event.preventDefault();
             event.stopPropagation();
             if (draft) cancel();
+            else if (readingOpen) showChordList();
             else closePanel();
         }}>
             <div className={styles.bodyHeading}>
-                <h3 ref={bodyHeading} tabIndex={-1} className={styles.analysisTitle}>My chords</h3>
-                <button type="button" className={shared.action} aria-label="Close supplied chord reading" disabled={!!draft}
-                    onClick={closePanel}>Close</button>
+                <h3 ref={readingOpen ? analysisHeading : bodyHeading} tabIndex={-1} className={styles.analysisTitle}
+                    aria-label={readingOpen ? 'Progression reading' : undefined}>{readingOpen ? 'Progression' : 'My chords'}</h3>
+                <div className={styles.actions}>
+                    {!draft && (readingOpen
+                        ? <button type="button" className={shared.action} aria-label="Edit supplied chords" onClick={showChordList}>Chords</button>
+                        : entries.length > 0 && <button type="button" ref={progressionButton} className={shared.action}
+                            aria-label={`Read progression${currentMelody.ids.length ? ` · ${currentMelody.ids.length} notes` : ''}`}
+                            onClick={showReading}>Progression</button>)}
+                    <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Close supplied chord reading" title="Close" disabled={!!draft}
+                        onClick={closePanel}><X size={16} aria-hidden="true" /></button>
+                </div>
             </div>
-            <div className={styles.actions} role="group" aria-label="Chord placement">
-                <button type="button" className={shared.action} aria-pressed={mode === 'positions'} disabled={!!draft}
-                    onClick={() => switchMode('positions')}>By position</button>
-                <button type="button" className={shared.action} aria-pressed={mode === 'written-time'} disabled={!!draft}
-                    onClick={() => switchMode('written-time')}>By written time</button>
-            </div>
-            {mode === 'written-time' && <p>{hasMeter ? `Regular full bars · ${meter!.numerator}/${meter!.denominator}` : 'Set the score meter to place chords by written time.'}</p>}
-            <div className={styles.actions}>
-                <button type="button" ref={add} className={shared.action} aria-disabled={!!draft || (mode === 'written-time' && !hasMeter)}
-                    onClick={() => { if (!draft && (mode === 'positions' || hasMeter)) edit(); }}>Add chord</button>
-                {mode === 'positions' && !draft && <span>{selectedRange} selected</span>}
-                {!draft && entries.length > 0 && <button type="button" ref={analysisButton} className={shared.action}
-                    aria-expanded={readingOpen} onClick={toggleReadings}>Read progression{currentMelody.ids.length ? ` · ${currentMelody.ids.length} notes` : ''}</button>}
-            </div>
+            {!readingOpen && <details hidden={!!draft} className={styles.placement} open={entries.length === 0 || undefined}>
+                <summary ref={placementSummary}>Placement</summary>
+                <div className={styles.actions} role="group" aria-label="Chord placement">
+                    <button type="button" className={shared.action} aria-pressed={mode === 'positions'} disabled={!!draft}
+                        onClick={() => switchMode('positions')}>By position</button>
+                    <button type="button" className={shared.action} aria-pressed={mode === 'written-time'} disabled={!!draft}
+                        onClick={() => switchMode('written-time')}>By written time</button>
+                    <button type="button" ref={add} className={shared.action} aria-disabled={!!draft || (mode === 'written-time' && !hasMeter)}
+                        onClick={() => { if (!draft && (mode === 'positions' || hasMeter)) edit(); }}>Add chord</button>
+                    {mode === 'positions' && !draft && <span>{selectedRange}</span>}
+                </div>
+                {mode === 'written-time' && <p>{hasMeter ? `Regular full bars · ${meter!.numerator}/${meter!.denominator}` : 'Set the score meter to place chords by written time.'}</p>}
+            </details>}
             {draft && <div data-project-draft className={styles.editor} onPointerDownCapture={event => {
                 if (composing.current && event.target !== event.currentTarget.ownerDocument.activeElement) {
                     event.preventDefault();
@@ -430,83 +492,88 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                 </div>
                 {error && <p role="alert">{error}</p>}
             </div>}
-            {entries.length > 0 && <ul className={styles.rows} aria-label="Supplied chords">
+            {!draft && !readingOpen && entries.length > 0 && <ul className={styles.chordStrip} aria-label="Supplied chords">
                 {entries.slice(currentListPage * PAGE_SIZE, (currentListPage + 1) * PAGE_SIZE).map(row => <li key={row.entry.id}>
                     <button type="button" className={shared.action} aria-pressed={chosenId === row.entry.id} disabled={!!draft}
-                        onClick={() => { setChosenId(chosenId === row.entry.id ? null : row.entry.id); setLayerSubject('chord'); setNotePage(0); }}>
+                        onClick={event => {
+                            pendingReveal.current = chosenId === row.entry.id ? null : { origin: event.currentTarget };
+                            setChosenId(chosenId === row.entry.id ? null : row.entry.id);
+                            setLayerSubject('chord'); setDegreesVisible(true); setNotePage(0);
+                        }}>
                         <strong>{row.chord?.name ?? row.entry.chord.root}</strong>{' '}
                         <span>{rangeLabel(row, document)}{!row.placement && ' · Review placement'}</span>
                     </button>
                 </li>)}
             </ul>}
-            {!draft && <PageControls page={currentListPage} count={listPages} name="Chord pages" onChange={setListPage} />}
-            {chosen && !draft && <div className={styles.detail}>
-                <h3 ref={detailHeading} tabIndex={-1} className={styles.analysisTitle}>{chosen.chord?.name ?? chosen.entry.chord.root}</h3>
-                <div className={styles.actions}>
-                    {onRevealEvidence && (chosen.placement?.kind === 'positions' || detailNotes.length > 0) && <button type="button" className={shared.action} data-evidence-action="true"
-                        aria-label={`Show on tab: ${chosen.chord?.name ?? chosen.entry.chord.root}`}
-                        onClick={event => onRevealEvidence(chosenEvidence(), event.currentTarget)}>Show on tab</button>}
-                    {chordLayerAvailable && onRevealEvidence && <button type="button" className={shared.action} data-evidence-action="true"
-                        onClick={event => {
-                            setDegreesVisible(true);
-                            setLayerSubject('chord');
-                            onRevealEvidence({ noteIds: [detailNotes[0].noteId] }, event.currentTarget);
-                        }} aria-label="Show degrees on tab" title="Show degrees on tab">Degrees</button>}
-                    <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Edit chord and placement" title="Edit placement"
-                        onClick={() => edit(chosen)}><Pencil size={16} aria-hidden="true" /></button>
-                    <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Remove chord" title="Remove"
-                        onClick={() => {
-                            onEdit({ type: 'remove-supplied-chord', id: chosen.entry.id, scoreId: harmony.scoreId });
-                            setChosenId(null);
-                            add.current?.focus({ preventScroll: true });
-                        }}><Trash2 size={16} aria-hidden="true" /></button>
+            {!draft && !readingOpen && <PageControls page={currentListPage} count={listPages} name="Chord pages" onChange={setListPage} />}
+            {chosen && !draft && !readingOpen && <div className={styles.detail}>
+                <div className={styles.bodyHeading}>
+                    <h3 ref={detailHeading} tabIndex={-1} className={styles.analysisTitle}>{chosen.chord?.name ?? chosen.entry.chord.root}</h3>
+                    <div className={styles.actions}>
+                        {onRevealEvidence && (chosen.placement?.kind === 'positions' || detailNotes.length > 0) && <button type="button" className={shared.action} data-evidence-action="true"
+                            aria-label={`Show on tab: ${chosen.chord?.name ?? chosen.entry.chord.root}`}
+                            title="Show on tab" onClick={event => onRevealEvidence(chosenEvidence(), event.currentTarget)}><Crosshair size={16} aria-hidden="true" /></button>}
+                        <button type="button" ref={editButton} className={`${shared.action} ${styles.iconAction}`} aria-label="Edit chord and placement" title="Edit placement"
+                            onClick={() => edit(chosen)}><Pencil size={16} aria-hidden="true" /></button>
+                        <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Remove chord" title="Remove"
+                            onClick={() => {
+                                onEdit({ type: 'remove-supplied-chord', id: chosen.entry.id, scoreId: harmony.scoreId });
+                                returnAfterEdit.current = 'add';
+                                setChosenId(null);
+                            }}><Trash2 size={16} aria-hidden="true" /></button>
+                    </div>
                 </div>
                 {!chosen.placement && <p>Review this chord’s placement before using it.</p>}
                 {details?.roman && references?.frame && <p>{details.roman} in {references.frame.tonic} {references.frame.mode}</p>}
                 {details?.timing && <p>{details.timing === 'complete' ? 'Written note overlaps' : 'Known written note overlaps · Some timing is unavailable'}</p>}
                 {!!details?.invalidNotes && <p>{details.invalidNotes} notes have unsupported pitches.</p>}
                 {details && !detailNotes.length && <p>{mode === 'positions' ? 'No pitched notes in this range.' : 'No known written overlaps in this range.'}</p>}
-                {detailNotes.length > 0 && <ul className={styles.rows} aria-label="Notes against supplied chord">
-                    {detailNotes.slice(currentNotePage * PAGE_SIZE, (currentNotePage + 1) * PAGE_SIZE).map((note, index) => <li key={`${note.noteId}:${index}`} className={styles.evidenceRow}>
-                        <button type="button" className={`${shared.action} ${styles.melodyChoice} ${styles.sourceChoice}`} aria-pressed={selectedNoteIds.has(note.noteId)}
-                            aria-label={`${note.name}, position ${note.position}, string ${note.string + 1}, select for melody`}
-                            onClick={() => toggleMelodyNote(note.noteId)}>
-                            <span>
-                                <strong>{note.name}</strong> · {note.chordDegree ? `Degree ${formatAccidentals(note.chordDegree)}` : 'Outside chord formula'}
-                                <span className={styles.noteSource}>Bar {note.bar} · Position {note.position} · String {note.string + 1}
-                                    {note.inScale !== null && (note.scaleDegree ? ` · Scale ${formatAccidentals(note.scaleDegree)}${note.scaleNoteName !== note.name ? ` (${note.scaleNoteName})` : ''}` : ' · Outside reference scale')}
-                                    {note.written && ` · ${exactLabel(note.written.overlap.start)}–${exactLabel(note.written.overlap.end)} quarter notes`}
-                                </span>
-                            </span>
-                            <span>{selectedNoteIds.has(note.noteId) ? 'Selected' : 'Select for melody'}</span>
-                        </button>
-                        {onRevealEvidence && <button type="button" className={`${shared.action} ${styles.evidenceAction}`} data-evidence-action="true"
-                            aria-label={`Show on tab: ${note.name}, position ${note.position}, string ${note.string + 1}`}
-                            onClick={event => onRevealEvidence({ noteIds: [note.noteId] }, event.currentTarget)}>Show on tab</button>}
-                    </li>)}
-                </ul>}
-                <PageControls page={currentNotePage} count={notePages} name="Relationship pages" onChange={setNotePage} />
+                {detailNotes.length > 0 && <details key={chosen.entry.id} className={styles.noteDetails}><summary aria-label="Chord notes">Notes · {detailNotes.length}</summary>
+                    <ul className={styles.rows} aria-label="Notes against supplied chord">
+                        {detailNotes.slice(currentNotePage * PAGE_SIZE, (currentNotePage + 1) * PAGE_SIZE).map((note, index) => {
+                            const degree = note.chordDegree ? formatAccidentals(note.chordDegree) : 'Outside chord';
+                            const label = <>
+                                <strong>{note.name} · {degree}</strong>
+                                <span>Bar {note.bar} · Pos. {note.position} · String {note.string + 1}</span>
+                            </>;
+                            return <li key={`${note.noteId}:${index}`} className={styles.evidenceRow}>
+                                <div className={styles.evidenceCopy}>
+                                    {onRevealEvidence ? <button type="button" className={`${shared.action} ${styles.sourceChoice}`} data-evidence-action="true"
+                                        aria-label={`Show on tab: ${note.name}, position ${note.position}, string ${note.string + 1}`}
+                                        aria-description={`${chosen.chord?.name ?? chosen.entry.chord.root} · ${degree}`}
+                                        onClick={event => onRevealEvidence({ noteIds: [note.noteId] }, event.currentTarget)}>{label}</button>
+                                        : <div className={styles.sourceChoice}>{label}</div>}
+                                    {note.inScale !== null && <span className={styles.noteSource}>{note.scaleDegree ? `Scale ${formatAccidentals(note.scaleDegree)}${note.scaleNoteName !== note.name ? ` (${note.scaleNoteName})` : ''}` : 'Outside reference scale'}</span>}
+                                    {note.written && <span className={styles.noteSource}>{exactLabel(note.written.overlap.start)}–{exactLabel(note.written.overlap.end)} ♩</span>}
+                                </div>
+                                <button type="button" className={`${shared.action} ${styles.iconAction} ${styles.evidenceAction}`} aria-pressed={selectedNoteIds.has(note.noteId)}
+                                    title={selectedNoteIds.has(note.noteId) ? 'Remove from melody' : 'Select for melody'}
+                                    aria-label={`${note.name}, position ${note.position}, string ${note.string + 1}, select for melody`}
+                                    onClick={() => toggleMelodyNote(note.noteId)}>
+                                    {selectedNoteIds.has(note.noteId) ? <Check size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+                                </button>
+                            </li>;
+                        })}
+                    </ul>
+                    <PageControls page={currentNotePage} count={notePages} name="Relationship pages" onChange={setNotePage} />
+                </details>}
             </div>}
             {readingOpen && !draft && !entries.length && currentMelody.ids.length > 0 && <p role="status">Add a chord to read roles for the selected melody.</p>}
-            {readingOpen && !draft && entries.length > 0 && <section className={styles.detail} aria-label="Progression reading"
-                onKeyDown={event => {
-                    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setReadingOpen(false);
-                    analysisButton.current?.focus({ preventScroll: true });
-                }}>
-                <h3 ref={analysisHeading} tabIndex={-1} className={styles.analysisTitle}>Progression reading</h3>
+            {readingOpen && !draft && entries.length > 0 && <section className={styles.detail} aria-label="Progression reading">
                 <div className={styles.actions}>
-                    <button type="button" className={shared.action} disabled={!singleNoteRange}
-                        onClick={() => { if (singleNoteRange) { setLayerSubject('melody'); setMelody({ document, ids: singleNoteRange }); } }}>Use single-note range</button>
+                    {singleNoteRange && !rangeInReading && <button type="button" className={shared.action} aria-label="Use single-note range"
+                        onClick={() => {
+                            setLayerSubject('melody');
+                            setMelody({ document, ids: singleNoteRange });
+                            analysisHeading.current?.focus({ preventScroll: true });
+                        }}>Use selected notes</button>}
                     {melodyLayerAvailable && melodyReading && onRevealEvidence && <button type="button" className={shared.action} data-evidence-action="true"
-                        onClick={event => {
+                        aria-label="Show melody on tab" title="Show melody on tab" onClick={event => {
                             setDegreesVisible(true);
                             setLayerSubject('melody');
                             const first = melodyReading.notes.find(note => note.chord) ?? melodyReading.motions[0].from;
                             onRevealEvidence({ noteIds: [first.id] }, event.currentTarget);
-                        }}>Show melody on tab</button>}
+                        }}><Crosshair size={16} aria-hidden="true" /></button>}
                     {currentMelody.ids.length > 0 && <button type="button" className={shared.action}
                         onClick={() => { setMelody({ document, ids: [] }); analysisHeading.current?.focus({ preventScroll: true }); }}>Clear melody</button>}
                 </div>

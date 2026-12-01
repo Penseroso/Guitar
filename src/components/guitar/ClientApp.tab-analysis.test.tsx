@@ -75,7 +75,7 @@ describe('ClientApp tab analysis ownership boundary', () => {
         expect(screen.getByTestId('chord-root')).toBeTruthy();
         expect(screen.queryByRole('region', { name: 'Tab analysis workspace' })).toBeNull();
         fireEvent.click(replace);
-        expect(tab().getByText(/Exercise · 1 bar · 1 position/)).toBeTruthy();
+        expect(tab().getByText(/Exercise · 8 bars · 8 positions/)).toBeTruthy();
     });
 
     it('retains the parsed tab, selected onset, source, and analysis context across Chord and Harmony', async () => {
@@ -90,6 +90,7 @@ describe('ClientApp tab analysis ownership boundary', () => {
         enterSource(source);
         fireEvent.click(tab().getByRole('button', { name: /^Onset 2, bar 1:/ }));
         click('Set a key');
+        click('Analyze');
         click('Read TAB patterns');
         const beforeSummary = contextSummary().textContent;
         const beforeStatus = tab().getByRole('status', { name: 'Analysis status' }).textContent;
@@ -122,10 +123,11 @@ describe('ClientApp tab analysis ownership boundary', () => {
         render(<ClientApp />);
         const original = snapshot('explored-scale');
         workflow('Analyze tab');
-        expect(contextSummary().textContent).toContain('No reference scale');
+        expect(contextSummary().textContent).toBe('ContextStandard');
         await openContext();
         click(`Use explored C ${getScalePresentationName('Ionian')}`);
         enterSource();
+        click('Analyze');
         click('Read TAB patterns');
         const adoptedSummary = contextSummary().textContent;
         const adoptedStatus = tab().getByRole('status', { name: 'Analysis status' }).textContent;

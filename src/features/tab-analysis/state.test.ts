@@ -29,17 +29,23 @@ function put(state: TabAnalysisState, fret: number | null, string = 0, index = 0
 // Multi-position fixtures test editing semantics independently of the blank-score policy.
 function populatedState(): TabAnalysisState { return { ...createTabAnalysisState(), document: createEmptyTabDocument(16, 4), nextId: 16 }; }
 describe('editable tab session', () => {
-    it('starts with one editable position and no musical context or analysis', () => {
+    it('starts with eight bars, each with one untimed empty position and no musical context or analysis', () => {
         const state = createTabAnalysisState();
         expect(state.context).toEqual({ scale: null, chord: null, frame: null });
-        expect(state.document?.moments).toHaveLength(1);
-        expect(state.document?.measureCount).toBe(1);
+        expect(state.document?.measureCount).toBe(8);
+        expect(state.document?.meter).toBeUndefined();
+        expect(state.document?.moments.map(({ measure, notes, beatOffset, rest }) =>
+            [measure, notes.length, beatOffset, rest])).toEqual(Array.from({ length: 8 }, (_, i) => [i + 1, 0, undefined, undefined]));
         expect(state.analysisStatus).toBe('idle');
         expect(state.analysis).toBeNull();
         expect(state.selection).toEqual({ start: 0, end: 0 });
         expect(state.activeCell).toEqual({ momentId: state.document!.moments[0].id, string: 0 });
         expect(state.editorOpen).toBe(false);
         expect(state.past).toEqual([]);
+        const edited = reduceTabAnalysis(state, { type: 'insert-moment', afterId: state.document!.moments[0].id });
+        expect(edited.document?.moments).toHaveLength(9);
+        expect(new Set(edited.document!.moments.map(moment => moment.id)).size).toBe(9);
+        expect(reduceTabAnalysis(edited, { type: 'undo' }).document).toBe(state.document);
     });
 
     it('commits a parsed source and records an undoable document replacement', () => {

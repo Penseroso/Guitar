@@ -1,0 +1,30 @@
+.stripHeader { display:flex; align-items:center; gap:8px; }
+.stripHeader h4 { font-size:14px; margin:0; color:#f4f4f5; }
+.icon, .note, .motion, .relationship, .observation { border:0; background:none; color:inherit; font:inherit; cursor:pointer; min-height:44px; }
+.icon { color:var(--workspace-muted); width:44px; display:grid; place-items:center; }
+.viewport { overflow-x:auto; overscroll-behavior-x:contain; max-width:100%; }
+.columns { display:flex; width:max-content; min-width:100%; list-style:none; margin:0; padding:0; }
+.column { display:flex; flex:1 0 auto; min-width:66px; flex-direction:column; align-items:stretch; padding:4px 6px; border-block:1px solid var(--workspace-border); border-inline-start:1px solid var(--workspace-border); }
+.column:first-child { border-inline-start:0; }
+.location, .motion, .note small, .facts { font-size:12px; color:var(--workspace-muted); }
+.chord { font-weight:600; font-size:16px; line-height:1.4; padding-block:5px; color:#f4f4f5; }
+.tones { flex:1; display:flex; flex-direction:column; align-items:stretch; }
+.note, .motion { display:inline-flex; width:100%; align-items:center; justify-content:flex-start; gap:5px; text-align:left; padding:0; }
+.note, .relationship strong { color:#f4f4f5; font-weight:550; }
+.note small { font-weight:400; }
+.empty { min-height:44px; display:flex; align-items:center; color:var(--workspace-muted); }
+.motion { font-variant-numeric:tabular-nums; flex-wrap:wrap; }
+.motion small { font-size:11px; }
+.relationships { display:flex; flex-wrap:wrap; align-items:flex-start; gap:0 18px; list-style:none; margin:0; padding:0; }
+.relationships li { border-top:1px solid var(--workspace-border); }
+.relationship, .observation { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding:4px 0; text-align:left; }
+.relationship strong { font-size:14px; }
+.relationships .facts, .observation small { display:block; }
+.observations { list-style:none; margin:0; padding:0; }
+.icon:focus-visible, .viewport:focus-visible, .note:focus-visible, .motion:focus-visible, .relationship:focus-visible, .observation:focus-visible { outline:2px solid var(--workspace-focus); outline-offset:-2px; }
+button.note:hover, button.motion:hover, button.relationship:hover, button.observation:hover { text-decoration:underline; text-underline-offset:4px; }
+.rangeTitle { margin:0; font-size:14px; }
+.ranges { display:flex; flex-wrap:wrap; gap:4px 14px; list-style:none; padding:0; margin:0; }
+.ranges li { display:flex; flex-direction:column; padding:4px 0; border-top:1px solid var(--workspace-border); }
+.ranges li span { font-size:12px; color:var(--workspace-muted); }
+div.relationship, span.note, .motion:disabled { cursor:default; }

@@ -86,8 +86,10 @@ export type TabAnalysisAction =
     | { type: 'set-editor-open'; open: boolean }
     | { type: 'reset' };
 
+const INITIAL_BARS = 8;
+
 export function createTabAnalysisState(scoreId = 0): TabAnalysisState {
-    const document = createEmptyTabDocument();
+    const document = createEmptyTabDocument(INITIAL_BARS, INITIAL_BARS);
     return {
         libraryEntry: null, projectFileName: '',
         source: '', sourceName: '', reading: { mode: 'positions', ids: [] }, documentName: '', tuningId: 'standard', capo: 0,
@@ -95,7 +97,8 @@ export function createTabAnalysisState(scoreId = 0): TabAnalysisState {
         scoreId, originsRevision: scoreId, suppliedHarmony: [],
         activeCell: { momentId: document.moments[0].id, string: 0 },
         context: { scale: null, chord: null, frame: null },
-        analyzedSource: null, editorOpen: false, nextId: scoreId + 1, past: [], future: [], analysis: null, analysisStatus: 'idle',
+        analyzedSource: null, editorOpen: false, nextId: Math.max(scoreId + 1, document.moments.length),
+        past: [], future: [], analysis: null, analysisStatus: 'idle',
     };
 }
 

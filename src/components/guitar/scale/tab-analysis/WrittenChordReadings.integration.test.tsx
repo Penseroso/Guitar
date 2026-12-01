@@ -44,13 +44,21 @@ const region = () => screen.getByRole('region', { name: 'Written time' });
 const readings = () => screen.getByText('Chord readings');
 const choices = () => within(screen.getByRole('list', { name: 'Formula alternatives' })).getAllByRole('button');
 const nextPoint = () => screen.getByRole('button', { name: 'Next across-bars time point' });
+function showTimingTools() {
+    const analyze = screen.getByRole('button', { name: 'Analyze' });
+    if (analyze.getAttribute('aria-expanded') === 'false') fireEvent.click(analyze);
+    const timing = screen.getByRole('button', { name: 'Timing' });
+    if (timing.getAttribute('aria-expanded') === 'false') fireEvent.click(timing);
+}
 function open() {
+    showTimingTools();
     fireEvent.click(view()); fireEvent.click(screen.getByRole('button', { name: /^Across full bars/ })); fireEvent.click(readings());
 }
 
 describe('Across-only written chord readings lifecycle', () => {
     it('requires Across mode and explicit open, with no change to source, history, selection or Analyze', () => {
         const analyze = vi.spyOn(analysis, 'analyzeTabWrittenPoint'); render(<Harness/>); const before = state();
+        showTimingTools();
         fireEvent.click(view()); expect(screen.queryByText('Chord readings')).toBeNull(); expect(analyze).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('button', { name: /^Across full bars/ })); expect(analyze).not.toHaveBeenCalled();
         fireEvent.click(readings()); expect(analyze).toHaveBeenCalledOnce(); expect(screen.getByText('Scale reference · C Ionian')).toBeTruthy();

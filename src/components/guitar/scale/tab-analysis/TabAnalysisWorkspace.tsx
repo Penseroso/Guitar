@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Undo2, Redo2 } from 'lucide-react';
 import { parseAsciiTab, MAX_TAB_SOURCE_LENGTH } from '@/domain/tab/ascii';
 import { buildTabScoreAnnotations } from '@/domain/tab/annotations';
 import type { ProjectReading } from '@/features/tab-analysis/project';
@@ -81,9 +82,10 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
     const [entryLayout, setEntryLayout] = useState({ scoreId: state.scoreId, scoreFirst: startsEmpty });
     const scoreFirst = entryLayout.scoreId === state.scoreId ? entryLayout.scoreFirst : startsEmpty;
     if (entryLayout.scoreId !== state.scoreId) setEntryLayout({ scoreId: state.scoreId, scoreFirst });
-    const activeMomentId = state.activeCell?.momentId;
-    const activePosition = activeMomentId && state.document ? state.document.moments.findIndex(moment => moment.id === activeMomentId) + 1 : 1;
-    const keyTitle = state.context.frame ? `${state.context.frame.tonic} ${state.context.frame.mode}` : 'No key supplied';
+    const keyTitle = state.context.frame && `${state.context.frame.tonic} ${state.context.frame.mode}`;
+    const contextSummary = [tuning.label, state.capo ? `Capo ${state.capo}` : null,
+        keyTitle && `Key ${keyTitle}`, scale && scaleTitle(state.context.scale)].filter(Boolean).join(' · ');
+    const showPatternKey = !!keyTitle || annotations.some(item => item.kind === 'chord' || item.kind === 'arpeggio');
     const openKeyContext = () => {
         setContextOpen(true);
         requestAnimationFrame(() => {
@@ -161,12 +163,15 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         const result = parseAsciiTab(source, { tuningMidi: tuning.midi, capo: state.capo });
         dispatch({ type: 'load-example', result, name: 'Melody & harmony study' });
     };
-    const analysisContext = <>
-        <p className={styles.meta}>{hasNotation ? 'TAB patterns follow score order. View written time to inspect notation.' : 'Free timing · Positions are not beats.'}</p>
-        <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}>
-            {state.context.frame ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}
-        </button>
-    </>;
+    let status = 'Ready to read TAB patterns across the score.';
+    let visibleStatus = true;
+    if (!hasNotes) status = hasUnpitchedEvents ? 'No pitched notes.' : 'Select a string and enter a fret.';
+    else if (state.analysisStatus === 'stale') status = 'Score changed. Read TAB patterns again.';
+    else if (state.analysisStatus === 'fresh' && !annotations.length) status = 'No patterns found.';
+    else {
+        visibleStatus = false;
+        if (state.analysisStatus === 'fresh') status = 'Analyzed whole score. Select a score annotation for its evidence.';
+    }
     return <section ref={workspace} className={styles.workspace} aria-label="Tab analysis workspace"
         onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}>
         <div className={styles.headingRow}>
@@ -208,7 +213,7 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
             </li>)}
         </ul>}
         <details ref={contextElement} className={styles.context} open={contextOpen} onToggle={event => setContextOpen(event.currentTarget.open)}>
-            <summary><span>Context</span><span className={styles.contextSummary}>{tuning.label} · Capo {state.capo} · {keyTitle} · {scaleTitle(state.context.scale)}</span></summary>
+            <summary><span>Context</span><span className={styles.contextSummary}>{contextSummary}</span></summary>
             <div className={styles.contextBody}>
                 <div className={styles.contextGroup}>
                     <h2>Instrument</h2>
@@ -254,35 +259,31 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         {state.document && state.selection && <div className={styles.resultLayout}>
             <div className={styles.scoreSection}>
                 <div className={styles.sectionHeading}><h2 ref={scoreHeading} tabIndex={-1}>Your tab</h2><span className={styles.meta}>{state.libraryEntry?.name || state.documentName || state.projectFileName || 'Untitled'} · {state.document.measureCount} {state.document.measureCount === 1 ? 'bar' : 'bars'} · {state.document.moments.length} {state.document.moments.length === 1 ? 'position' : 'positions'}</span></div>
-                {!scoreFirst && analysisContext}
-                <div className={styles.analysisToolbar}>
-                    <p className={styles.meta} role="status" aria-label="Analysis status">{!hasNotes
-                        ? hasUnpitchedEvents ? 'No pitched notes to analyze. Notation stays editable.' : 'Select a string and enter a fret.'
-                        : state.analysisStatus === 'stale' ? 'Score or context changed. Read TAB patterns again to update annotations.'
-                        : state.analysisStatus === 'fresh' ? `Analyzed whole score. ${annotations.length ? 'Select a score annotation for its evidence.' : 'No supported pattern found in this score.'}`
-                            : 'Ready to read TAB patterns across the score.'}</p>
-                </div>
+                <p className={visibleStatus ? `${styles.meta} ${styles.analysisStatus}` : 'sr-only'} role="status" aria-label="Analysis status">{status}</p>
                 <TabScoreView scoreFirst={scoreFirst} key={projectGeneration} projectGuard={projectGuard} onReadingChange={reportReading} document={state.document} selection={state.selection} extend={false} focusedNoteId={null}
                     readingReferences={readingReferences}
                     harmony={state}
-                    patternActions={<>
-                        {scoreFirst && analysisContext}
-                        <div className={styles.actions}>
-                            <button className={styles.primary} type="button" disabled={draftStatus === 'invalid' || (!hasNotes && draftStatus !== 'note')}
-                                onClick={() => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); }}>Read TAB patterns</button>
-                            {state.analysisStatus === 'fresh' && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
-                                onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
-                        </div>
-                    </>}
-                    scoreFooter={<>
-                        <div className={styles.scoreTools}>
-                            <button className={styles.textAction} type="button" disabled={state.past.length === 0} onClick={() => dispatch({ type: 'undo' })}>Undo</button>
-                            <button className={styles.textAction} type="button" disabled={state.future.length === 0} onClick={() => dispatch({ type: 'redo' })}>Redo</button>
-                            <span className={styles.meta}>Position {activePosition}</span>
-                        </div>
-                        <p data-tab-edit-hint className={`${styles.meta} ${styles.desktopHint}`}>Click a string to type · Insert adds a position · Drag column headers, then Delete · Arrow keys move.</p>
-                        <p data-tab-edit-hint className={`${styles.meta} ${styles.touchHint}`}>Tap a string to type · Tap + to add · Hold a column header dot to delete.</p>
-                    </>}
+                    timingContext={!state.document.meter && <p className={styles.meta}>Positions show order. Starts and lengths use quarter notes.</p>}
+                    patternActions={<div className={styles.actions}>
+                        <button className={styles.textAction} type="button" aria-label="Read TAB patterns"
+                            disabled={draftStatus === 'invalid' || (!hasNotes && draftStatus !== 'note')}
+                            onClick={() => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); }}>Patterns</button>
+                        {showPatternKey && <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}
+                            aria-label={keyTitle ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}>{keyTitle ? `Key · ${keyTitle}` : 'Key'}</button>}
+                        {annotations.length > 0 && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
+                            onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
+                    </div>}
+                    scoreFooter={<div className={styles.scoreTools}>
+                        <button className={styles.textAction} type="button" aria-label="Undo" title="Undo" disabled={state.past.length === 0}
+                            onClick={() => dispatch({ type: 'undo' })}><Undo2 aria-hidden="true" size={16} /></button>
+                        <button className={styles.textAction} type="button" aria-label="Redo" title="Redo" disabled={state.future.length === 0}
+                            onClick={() => dispatch({ type: 'redo' })}><Redo2 aria-hidden="true" size={16} /></button>
+                        <details className={styles.disclosure}>
+                            <summary>Controls</summary>
+                            <p data-tab-edit-hint className={`${styles.meta} ${styles.desktopHint}`}>Click a string to type · Insert adds a position · Drag column headers, then Delete · Arrow keys move.</p>
+                            <p data-tab-edit-hint className={`${styles.meta} ${styles.touchHint}`}>Tap a string to type · Tap + to add · Hold a column header dot to delete.</p>
+                        </details>
+                    </div>}
                     onEdit={action => { cancelRead(); dispatch(action); }}
                     onDraftStatusChange={setDraftStatus}
                     annotations={annotationsVisible ? annotations : []}

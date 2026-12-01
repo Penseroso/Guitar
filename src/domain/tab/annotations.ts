@@ -23,7 +23,7 @@ export interface TabScoreAnnotation {
     placement: 'above' | 'below';
 }
 
-function namesLabel(names: string[]) {
+export function formatScoreAnnotationNames(names: string[]) {
     return names.slice(0, 4).join(' · ') + (names.length > 4 ? ` +${names.length - 4}` : '');
 }
 
@@ -66,13 +66,13 @@ export function buildTabScoreAnnotations(
         }
         const source = exact.length === 1 ? 'observed' : 'candidate';
         const choices = exact.map(writableCandidate);
-        add('chord', moment.index, moment.index, namesLabel(choices.map(candidate => candidate.name)),
+        add('chord', moment.index, moment.index, formatScoreAnnotationNames(choices.map(candidate => candidate.name)),
             `${choices.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(choices)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: choices });
         // Avoid presenting a partial set of Roman alternatives as a resolved reading.
         const readings = context.frame ? exact.map(contextualCandidate) : [];
         if (readings.length && readings.every(candidate => candidate.roman !== null)) {
             const romans = [...new Set(readings.map(candidate => candidate.roman!))];
-            add('roman', moment.index, moment.index, namesLabel(romans),
+            add('roman', moment.index, moment.index, formatScoreAnnotationNames(romans),
                 `Conditional on the supplied ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode} key; no key or function is inferred.`, source, 'below');
         }
     }
@@ -139,7 +139,7 @@ export function buildTabScoreAnnotations(
     for (const arpeggio of analysis.arpeggios) {
         const candidates = arpeggio.candidates.map(contextualCandidate);
         const notes = notesInSpan(arpeggio.start, arpeggio.end);
-        add('arpeggio', arpeggio.start, arpeggio.end, `${namesLabel(candidates.map(candidate => candidate.name))} arpeggio?`,
+        add('arpeggio', arpeggio.start, arpeggio.end, `${formatScoreAnnotationNames(candidates.map(candidate => candidate.name))} arpeggio?`,
             pitchCollection(notes), 'candidate', 'above', { evidenceNoteIds: notes.map(note => note.id) });
     }
     for (const span of analysis.harmonicSpans) {
@@ -148,11 +148,11 @@ export function buildTabScoreAnnotations(
         const notes = notesInSpan(span.start, span.end);
         const evidence = { evidenceNoteIds: notes.map(note => note.id) };
         if (candidates.every(candidate => candidate.match === 'incomplete')) {
-            add('arpeggio', span.start, span.end, `${namesLabel(candidates.map(candidate => candidate.name))} (no 5)?`,
+            add('arpeggio', span.start, span.end, `${formatScoreAnnotationNames(candidates.map(candidate => candidate.name))} (no 5)?`,
                 `Whole bar as one chord · ${pitchCollection(notes)}`, 'candidate', 'above', evidence);
         }
         if (candidates.every(candidate => candidate.roman !== null)) {
-            add('roman', span.start, span.end, `${namesLabel([...new Set(candidates.map(candidate => candidate.roman!))])}?`,
+            add('roman', span.start, span.end, `${formatScoreAnnotationNames([...new Set(candidates.map(candidate => candidate.roman!))])}?`,
                 `Whole bar as one chord · ${candidateDetail(candidates)} · Supplied key ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode}`, 'candidate', 'below', evidence);
         }
     }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createScaleRef } from '@/domain/scale/scale-ref';
 import { resolveSuppliedHarmony } from '@/domain/tab/supplied-harmony';
 import { parseAsciiTab } from '@/domain/tab/ascii';
+import { createEmptyTabDocument } from '@/domain/tab/editing';
 import { createTabAnalysisState, reduceTabAnalysis } from './state';
 import { decodeTabProject, encodeTabProject } from './project';
 
@@ -29,6 +30,16 @@ function study() {
 }
 
 describe('portable TAB project v1', () => {
+    it('reopens both the eight-bar starter and a saved one-bar score at their authored lengths', () => {
+        const fresh = createTabAnalysisState();
+        const previous = { ...fresh, document: createEmptyTabDocument(1), nextId: 1 };
+        for (const state of [fresh, previous]) {
+            const opened = reduceTabAnalysis(fresh, { type: 'open-project', project: decodeTabProject(encodeTabProject(state)) });
+            expect(opened.document).toEqual(state.document);
+            expect(opened.past).toEqual([]);
+        }
+    });
+
     it('restores authored facts, references and the selected melody independently of text and cached analysis', () => {
         const original = study();
         const text = encodeTabProject(original);
