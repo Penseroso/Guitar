@@ -61,13 +61,13 @@ describe('supplied harmony source controls', () => {
         const origin = window.document.createElement('button'); window.document.body.append(origin);
         const props = { document, selection: { start: 0, end: 0 }, harmony: { scoreId: 1, originsRevision: 0, suppliedHarmony: entries }, rows, onEdit: edit };
         const { rerender } = render(<SuppliedHarmonyPanel {...props} requestedChord={{ id: 'chord-9', request: 1, origin }}/>);
-        const heading = screen.getByRole('heading', { name: 'C · Chord detail' });
+        const heading = screen.getByRole('heading', { name: 'C' });
         expect(window.document.activeElement).toBe(heading);
         expect(within(screen.getByRole('list', { name: 'Supplied chords' })).getByRole('button', { name: /Position 10/ }).getAttribute('aria-pressed')).toBe('true');
         fireEvent.keyDown(heading, { key: 'Escape' }); expect(window.document.activeElement).toBe(origin);
-        expect(screen.queryByRole('heading', { name: 'C · Chord detail' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'C' })).toBeNull();
         rerender(<SuppliedHarmonyPanel {...props} requestedChord={{ id: 'chord-9', request: 2, origin }}/>);
-        expect(window.document.activeElement).toBe(screen.getByRole('heading', { name: 'C · Chord detail' }));
+        expect(window.document.activeElement).toBe(screen.getByRole('heading', { name: 'C' }));
         expect(edit).not.toHaveBeenCalled(); origin.remove();
     });
     it('does not defer an external request across cancellation of an existing chord draft', () => {
@@ -81,9 +81,9 @@ describe('supplied harmony source controls', () => {
         expect(screen.getByRole('status').textContent).toBe('Finish or cancel chord input first.');
         expect(screen.getByRole('heading', { name: 'Add supplied chord' })).toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: 'Cancel chord input' }));
-        expect(screen.queryByRole('heading', { name: 'G7 · Chord detail' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'G7' })).toBeNull();
         rerender(<SuppliedHarmonyPanel {...props} requestedChord={{ id: 'chord-0', request: 2 }}/>);
-        expect(screen.getByRole('heading', { name: 'G7 · Chord detail' })).toBeTruthy();
+        expect(screen.getByRole('heading', { name: 'G7' })).toBeTruthy();
         expect(edit).not.toHaveBeenCalled();
     });
     it('does not reopen a consumed request when its missing row later returns', () => {
@@ -93,7 +93,7 @@ describe('supplied harmony source controls', () => {
         const { rerender } = render(<SuppliedHarmonyPanel {...props} rows={[]} requestedChord={request}/>);
         expect(screen.getByRole('status').textContent).toBe('This chord position is no longer available.');
         rerender(<SuppliedHarmonyPanel {...props} rows={rows} requestedChord={request}/>);
-        expect(screen.queryByRole('heading', { name: 'G7 · Chord detail' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'G7' })).toBeNull();
     });
     it('drops written-mode melody and reading state when a score label opens a positional chord', () => {
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
@@ -112,6 +112,23 @@ describe('supplied harmony source controls', () => {
         expect(screen.getByRole('button', { name: 'By position' }).getAttribute('aria-pressed')).toBe('true');
         expect(screen.getByRole('button', { name: 'Read progression' }).getAttribute('aria-expanded')).toBe('false');
         expect(screen.queryByRole('region', { name: 'Progression reading' })).toBeNull();
+    });
+    it('distinguishes a missing written start from a known onset outside a supplied chord', () => {
+        const { document } = fixture();
+        delete document.moments[0].notes[0].duration;
+        delete document.moments[1].beatOffset;
+        const rows = resolveSuppliedHarmony(document, 1, 0, [{
+            id: 'chord', scoreId: 1, chord: { root: 'G', chordId: 'dominant-7' },
+            binding: { kind: 'written-time', originsRevision: 0,
+                start: { numerator: '0', denominator: '1' }, end: { numerator: '2', denominator: '1' } },
+        }]);
+        render(<SuppliedHarmonyAnalysis document={document} rows={rows} mode="written-time" frame={frame}
+            selected={['source-0', 'source-1', 'source-2']} onToggleNote={vi.fn()}
+            written={observeTabAcrossBarsWrittenTime(document, 1, { model: 'regular-bar-origins' })} />);
+        const notes = within(screen.getByRole('list', { name: 'Selected melody notes' })).getAllByRole('listitem');
+        expect(within(notes[0]).getByText('G7 · 3')).toBeTruthy();
+        expect(within(notes[1]).getByText('Written start unknown')).toBeTruthy();
+        expect(within(notes[2]).getByText('No chord at onset')).toBeTruthy();
     });
     it('maps written relationships only to known overlaps, including a carry-in source', () => {
         const { document } = fixture(); document.moments[0].notes[0].duration = { numerator: 3, denominator: 1 };

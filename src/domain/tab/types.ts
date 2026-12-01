@@ -56,8 +56,10 @@ export interface TabDiagnostic {
     column?: number;
 }
 
+export interface ImportedTabChord { momentId: string; chord: ChordRef }
+
 export type TabParseResult =
-    | { ok: true; document: TabDocument; diagnostics: TabDiagnostic[] }
+    | { ok: true; document: TabDocument; diagnostics: TabDiagnostic[]; chords?: ImportedTabChord[] }
     | { ok: false; diagnostics: TabDiagnostic[] };
 
 export interface TabParseOptions { tuningMidi?: readonly number[]; capo?: number }

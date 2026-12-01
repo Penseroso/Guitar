@@ -37,6 +37,78 @@ describe('Scale harmonic analysis interactions', () => {
         expect(screen.queryByText(/No chord selected/)).toBeNull();
         expect(screen.queryByRole('button', { name: 'Clear tone focus' })).toBeNull();
     });
+    it('shows registered characteristic notes in the current key and marks the focused one', async () => {
+        const user = userEvent.setup();
+        render(<BridgeHarness name="Ionian" tonic={2} />);
+        await user.click(screen.getByRole('button', { name: 'Focus C♯ on fretboard' }));
+        await user.click(screen.getByText('Context', { exact: true }));
+        const row = screen.getByRole('list', { name: 'Characteristic tones of D Ionian' });
+        expect(Array.from(row.children, item => item.textContent)).toEqual(['F♯ 3', 'C♯ 7']);
+        expect(row.querySelector('[aria-current="true"]')?.textContent).toBe('C♯ 7');
+        await user.click(screen.getByRole('button', { name: 'Focus F♯ on fretboard' }));
+        expect(row.querySelector('[aria-current="true"]')?.textContent).toBe('F♯ 3');
+    });
+
+    it('preserves both the authored altered-tension spelling and the structural spelling', async () => {
+        const user = userEvent.setup();
+        const analysis = getScaleToneAnalysis(createScaleRef('Jazz Minor Modes', 'Altered scale', 0))!;
+        render(<ToneRolesPanel analysis={analysis} onClear={() => undefined} focusedInterval={3} />);
+        await user.click(screen.getByText('Context', { exact: true }));
+        const row = screen.getByRole('list', { name: /Characteristic tones of C Altered/ });
+        expect(row.children).toHaveLength(4);
+        const current = row.querySelector('[aria-current="true"]')!;
+        expect(current.querySelector('strong')?.textContent).toBe('D♯');
+        expect(current.querySelector('span')?.textContent).toBe('♯9');
+        expect(current.querySelector('small')?.textContent).toBe('E♭ · ♭3 in scale');
+    });
+
+    it('retains the chord conditions when the selected tone is not a characteristic marker', async () => {
+        const user = userEvent.setup();
+        const analysis = getScaleToneAnalysis(createScaleRef('Diatonic Modes', 'Ionian', 0), 'major-7')!;
+        render(<ToneRolesPanel analysis={analysis} onClear={() => undefined} focusedInterval={5} />);
+        await user.click(screen.getByText('Context', { exact: true }));
+        expect(screen.queryByRole('list', { name: /Characteristic tones of/ })).toBeNull();
+        for (const reading of analysis.tones.find(tone => tone.interval === 5)!.interpretations) {
+            expect(screen.getByRole('heading', { name: `${reading.kind} · Cmaj7` })).toBeTruthy();
+            for (const condition of reading.conditions) expect(screen.getByText(condition)).toBeTruthy();
+        }
+    });
+
+    it.each([
+        ['Ionian', 0, 'major-7', 5, 'E 3', 'Semitone', 'F 11'],
+        ['Mixolydian', 2, 'dominant-7', 5, 'F♯ 3', 'Semitone', 'G 11'],
+        ['Phrygian', 4, 'minor-7', 1, 'E Root', 'Semitone', 'F ♭9'],
+        ['Lydian', 5, 'major-7', 6, 'F Root', 'Extension', 'B ♯11'],
+        ['Dorian', 2, 'minor-9', 2, 'D Root', 'Extension', 'E 9'],
+    ] as const)('shows the reviewed %s relationship in key %s before opening Context', (mode, tonic, chord, interval, from, relation, to) => {
+        const analysis = getScaleToneAnalysis(createScaleRef('Diatonic Modes', mode, tonic), chord)!;
+        render(<ToneRolesPanel analysis={analysis} onClear={() => undefined} focusedInterval={interval} />);
+        expect(screen.getByText('Context').closest('details')?.open).toBe(false);
+        const group = screen.getByRole('group', { name: 'Chord tone relationship' });
+        expect(group.textContent).toContain(`${from}${relation}${to}`);
+        expect(within(group).queryByText('When sustained') !== null).toBe(relation === 'Semitone');
+    });
+
+    it('reveals the relationship only when a list button explicitly selects a tone', async () => {
+        const user = userEvent.setup();
+        render(<BridgeHarness name="Ionian" />);
+        await user.click(screen.getByRole('button', { name: 'Analyze Cmaj7' }));
+        await user.click(screen.getByRole('button', { name: 'Focus F on fretboard' }));
+        const pair = screen.getByRole('group', { name: 'Chord tone relationship' });
+        const reveal = vi.fn();
+        pair.scrollIntoView = reveal;
+        await user.click(screen.getByRole('button', { name: 'Analyze C6' }));
+        expect(reveal).not.toHaveBeenCalled();
+        const d = screen.getByRole('button', { name: 'Focus D on fretboard' });
+        d.focus();
+        expect(reveal).not.toHaveBeenCalled();
+        await user.keyboard('{Enter}');
+        expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' });
+        expect(document.activeElement).toBe(d);
+        await user.keyboard('{Enter}');
+        expect(reveal).toHaveBeenCalledOnce();
+    });
+
     it('requires explicit selection and updates chord membership without losing structural degree', async () => {
         const user = userEvent.setup();
         render(<BridgeHarness />);
@@ -46,9 +118,9 @@ describe('Scale harmonic analysis interactions', () => {
         const tone = screen.getByRole('button', { name: 'Focus D on fretboard' });
         expect(tone.getAttribute('aria-label')).toBe('Focus D on fretboard');
         await user.click(tone);
-        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByText(/Not a chord tone/).textContent).toContain('9');
+        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByRole('img', { name: 'Other scale tone' }).closest('dd')?.textContent).toContain('9');
         await user.click(screen.getByRole('button', { name: 'Analyze Cm9' }));
-        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByText(/Chord tone/).textContent).toContain('9');
+        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByRole('img', { name: 'Chord tone' }).closest('dd')?.textContent).toContain('9');
         expect(screen.getByRole('button', { name: 'Analyze Cm9' }).getAttribute('aria-pressed')).toBe('true');
     });
 
@@ -91,11 +163,17 @@ describe('Scale harmonic analysis interactions', () => {
         await user.click(screen.getByRole('button', { name: 'Analyze Cmaj7' }));
         await user.click(screen.getByRole('button', { name: 'Focus F on fretboard' }));
         expect(screen.getAllByText('caution').length).toBeGreaterThan(0);
-        await user.click(screen.getByText(/Other contained chords/));
+        await user.click(screen.getByText(/Shared notes ·/));
         await user.click(screen.getByRole('button', { name: 'Analyze Csus4' }));
-        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByText(/Chord tone/)).toBeTruthy();
+        expect(within(screen.getByRole('region', { name: 'Selected tone detail' })).getByRole('img', { name: 'Chord tone' })).toBeTruthy();
         expect(screen.queryAllByText('caution')).toHaveLength(0);
-        expect(screen.getByText(/Note containment · pairing and tensions unverified/)).toBeTruthy();
+        expect(screen.queryByRole('group', { name: 'Chord tone relationship' })).toBeNull();
+        expect(screen.getByText(/Shared with Csus4/)).toBeTruthy();
+        const tones = within(screen.getByRole('list', { name: 'Scale tones' }));
+        expect(tones.getAllByLabelText('Chord tone').map(marker => marker.closest('button')?.getAttribute('aria-label'))).toEqual([
+            'Focus C on fretboard', 'Focus F on fretboard', 'Focus G on fretboard',
+        ]);
+        expect(screen.queryByText(/unverified/i)).toBeNull();
     });
 
     it('lets a tone focus be toggled and cleared independently of chord selection', async () => {

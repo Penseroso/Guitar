@@ -4,6 +4,7 @@ import {
     type SuppliedChordBinding,
 } from '@/domain/tab/supplied-harmony';
 import { observeTabAcrossBarsWrittenTime } from '@/domain/tab/written-time-across-bars';
+import { decodeTabProject, encodeTabProject } from './project';
 import { parseAsciiTab } from '@/domain/tab/ascii';
 import { createTabAnalysisState, reduceTabAnalysis, type TabAnalysisState } from './state';
 
@@ -33,6 +34,24 @@ describe('supplied TAB harmony', () => {
         expect(withCapo.suppliedHarmony).toBe(result.suppliedHarmony);
         expect(describeSuppliedChord(withCapo.document!, rows(withCapo)[0], noReferences)?.notes)
             .toMatchObject([{ midi: 66, chordMember: false, chordDegree: null }]);
+    });
+
+    it('imports supplied headers with the score in one history step and round-trips edited bindings', () => {
+        const source = '   G7\n' + ascii;
+        const base = initial();
+        const draft = reduceTabAnalysis(base, { type: 'set-source', source, name: 'header.tab' });
+        const imported = reduceTabAnalysis(draft, { type: 'parsed', result: parseAsciiTab(source) });
+        expect(rows(imported)).toMatchObject([{ placement: { kind: 'positions', first: 0, last: 0 }, chord: { name: 'G7' } }]);
+        const undo = reduceTabAnalysis(imported, { type: 'undo' });
+        expect(undo.suppliedHarmony).toBe(base.suppliedHarmony);
+        expect(undo.document).toBe(base.document);
+        expect(rows(reduceTabAnalysis(undo, { type: 'redo' }))).toEqual(rows(imported));
+        const entry = imported.suppliedHarmony[0];
+        const changed = save(imported, entry.binding, 'A', entry.id);
+        const extra = save(changed, selectedChordPositions(changed.document!, { start: 2, end: 2 })!);
+        const reopened = reduceTabAnalysis(createTabAnalysisState(), { type: 'open-project', project: decodeTabProject(encodeTabProject(extra)) });
+        expect(rows(reopened).map(row => row.chord?.name)).toEqual(['Am', 'C']);
+        expect(reopened.document?.source).toBe(source);
     });
 
     it('restores exact source bindings through history and never attaches them to a replacement import', () => {
@@ -76,8 +95,8 @@ describe('supplied TAB harmony', () => {
         const written = observeTabAcrossBarsWrittenTime(current, 1, { model: 'regular-bar-origins' });
         const [left, right] = rows(state).map(row => describeSuppliedChord(current, row, noReferences, written)!);
         expect(left.timing).toBe('partial');
-        expect(left.notes).toMatchObject([{ noteId: note.id, chordDegree: '3', written: { overlap: { start: parseChordBoundary('1/3'), end: parseChordBoundary('2/3') } } }]);
-        expect(right.notes).toMatchObject([{ noteId: note.id, chordDegree: '5', written: { overlap: { start: parseChordBoundary('2/3'), end: parseChordBoundary('5/3') } } }]);
+        expect(left.notes).toMatchObject([{ noteId: note.id, chordDegree: '3', written: { relation: 'starts-within', overlap: { start: parseChordBoundary('1/3'), end: parseChordBoundary('2/3') } } }]);
+        expect(right.notes).toMatchObject([{ noteId: note.id, chordDegree: '5', written: { relation: 'carry-in', overlap: { start: parseChordBoundary('2/3'), end: parseChordBoundary('5/3') } } }]);
         expect(left.notes[0].written?.interval).toBe(right.notes[0].written?.interval);
         const meter = reduceTabAnalysis(state, { type: 'set-meter', meter: { numerator: 3, denominator: 4 } });
         expect(rows(meter).every(row => !row.placement)).toBe(true);
@@ -105,6 +124,6 @@ describe('supplied TAB harmony', () => {
         });
         const written = observeTabAcrossBarsWrittenTime(timed.document, 1, { model: 'regular-bar-origins' });
         expect(describeSuppliedChord(timed.document, rows(timedChord)[0], noReferences, written)?.notes)
-            .toMatchObject([{ position: 2 }]);
+            .toMatchObject([{ position: 2, written: { relation: 'starts-within' } }]);
     });
 });

@@ -51,6 +51,11 @@
 .cell[data-active="true"]::after { content: ''; position: absolute; pointer-events: none; height: 2px; width: 20px; left: calc(50% - 10px); bottom: 7px; background: #eee; }
 .fret { min-width: 20px; padding: 0 4px; background: var(--workspace-panel); font: 16px/24px ui-monospace, Consolas, monospace; text-align: center; }
 .fret[data-focused="true"] { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.chordDegree { position: absolute; bottom: 2px; left: 0; right: 0; pointer-events: none; text-align: center; font: 600 11px/12px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
+.cell[data-active="true"][data-harmony-role="true"]::after { bottom: 0; height: 1px; }
+.cell[data-evidence="true"][data-harmony-role="true"] { outline-offset: -1px; }
+.carrySign { font: 600 13px/1 ui-monospace, Consolas, monospace; }
+.layerTools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--workspace-muted); font-size: 12px; }
 .technique { display: inline-block; max-width: 32px; overflow: hidden; vertical-align: super; font-size: 9px; line-height: 12px; color: var(--workspace-muted); white-space: nowrap; }
 .sustain { color: var(--workspace-muted); font-size: 13px; }
 .rest { color: var(--workspace-muted); font-size: 13px; font-style: italic; }
@@ -73,6 +78,8 @@
 }
 .suppliedLabel:hover { text-decoration: underline; text-underline-offset: 4px; }
 .suppliedLabel:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
+.melodicSteps { display: grid; grid-template-columns: var(--score-columns); align-items: center; min-height: 24px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.melodicSteps small { font-size: 9px; color: var(--workspace-muted); }
 .annotations { grid-auto-rows: minmax(44px, auto); gap: 0; }
 .annotation { position: relative; min-width: 44px; min-height: 44px; display: flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; color: #f4f4f5; background: transparent; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
 .annotation > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,3 +112,22 @@
 .positionTrigger[aria-expanded="true"] { color: #f4f4f5; text-decoration: underline; text-underline-offset: 5px; }
 .positionTrigger:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .positionPopup { position: absolute; z-index: 6; width: min(420px, 100%); max-height: min(70vh, 620px); overflow: auto; overscroll-behavior: contain; padding: 8px 12px; box-sizing: border-box; background: var(--workspace-panel); border: 1px solid var(--workspace-border); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+
+.chordLaneTitle { align-self: center; position: sticky; left: 0; z-index: 2; background: var(--workspace-panel); color: var(--workspace-muted); text-align: center; font-size: 10px; }
+.emptyChord { min-height: 44px; min-width: 44px; padding: 0; border: 0; border-bottom: 1px dotted var(--workspace-border); color: var(--workspace-muted); background: transparent; cursor: text; font-size: 14px; }
+.emptyChord > span { visibility: hidden; }
+.emptyChord[data-current="true"] > span, .emptyChord:hover > span, .emptyChord:focus-visible > span { visibility: visible; }
+.emptyChord:focus-visible, .chordEditor :focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
+.chordEditor { position: fixed; inset: auto; margin: 0; padding: 8px 12px; box-sizing: border-box; width: min(300px, calc(100vw - 8px)); max-height: 80dvh; overflow: auto; border: 1px solid var(--workspace-border); background: var(--workspace-panel); color: #f4f4f5; box-shadow: 0 8px 24px rgb(0 0 0 / 32%); }
+.chordEditor::backdrop { background: transparent; }
+.chordCaption, .chordComparison small { color: var(--workspace-muted); font-size: 11px; }
+.chordField, .chordChoices, .chordComparison { display: flex; align-items: center; gap: 0 6px; }
+.chordField input { flex: 1; min-width: 0; min-height: 44px; border: 0; border-bottom: 1px solid var(--workspace-muted); background: transparent; color: inherit; font-family: inherit; font-size: 16px; }
+.chordEditor button { min-height: 44px; min-width: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.chordField button { display: grid; place-items: center; }
+.chordEditor button:disabled { opacity: .35; cursor: default; }
+.chordComparison, .chordChoices { flex-wrap: wrap; font-size: 13px; }
+.chordComparison:not(:empty) { padding: 6px 0; gap: 4px 12px; }
+.chordChoices button, .chordRead { text-decoration: underline; text-underline-offset: 4px; }
+
+.chordPitches { margin: 6px 0 0; font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--workspace-muted); }

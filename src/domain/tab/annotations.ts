@@ -1,4 +1,4 @@
-import type { TabChordCandidate, TabSelectionAnalysis } from './analysis';
+import type { TabAnalyzedNote, TabChordCandidate, TabMelodicStep, TabSelectionAnalysis } from './analysis';
 import { createTabCandidateFormatter } from './contextual-spelling';
 import { resolveScaleRef } from '@/domain/scale/scale-ref';
 import { getScalePresentationName } from '@/domain/scale/scaleSelector';
@@ -16,6 +16,9 @@ export interface TabScoreAnnotation {
     endMomentId: string;
     label: string;
     detail: string;
+    evidenceNoteIds?: readonly string[];
+    chordChoices?: readonly TabChordCandidate[];
+    melodicSteps?: readonly TabMelodicStep[];
     source: 'observed' | 'candidate' | 'reference';
     placement: 'above' | 'below';
 }
@@ -36,28 +39,39 @@ export function buildTabScoreAnnotations(
     const annotations: TabScoreAnnotation[] = [];
     const momentsByIndex = new Map(analysis.moments.map(moment => [moment.index, moment]));
     const add = (kind: TabScoreAnnotation['kind'], start: number, end: number, label: string,
-        detail: string, source: TabScoreAnnotation['source'], placement: TabScoreAnnotation['placement']) => {
+        detail: string, source: TabScoreAnnotation['source'], placement: TabScoreAnnotation['placement'],
+        evidence: Pick<TabScoreAnnotation, 'evidenceNoteIds' | 'melodicSteps' | 'chordChoices'> = {}) => {
         const first = momentsByIndex.get(start), last = momentsByIndex.get(end);
         if (!first || !last) return;
         annotations.push({ id: `${kind}:${first.id}:${last.id}:${label}`, kind, start, end,
-            startMomentId: first.id, endMomentId: last.id, label, detail, source, placement });
+            startMomentId: first.id, endMomentId: last.id, label, detail, source, placement, ...evidence });
     };
+    const notesInSpan = (start: number, end: number) => {
+        const notes: TabAnalyzedNote[] = [];
+        for (let i = start; i <= end; i++) notes.push(...(momentsByIndex.get(i)?.notes ?? []));
+        return notes;
+    };
+    const pitchCollection = (notes: TabAnalyzedNote[]) =>
+        [...new Set(notes.map(note => formatAccidentals(note.name.replace(/-?\d+$/, ''))))].join(' · ');
     const contextualCandidate = createTabCandidateFormatter(context.frame);
+    const writableCandidate = createTabCandidateFormatter(context.frame, 'chord-label');
 
     for (const moment of analysis.moments) {
         if (moment.kind !== 'chord' || !moment.candidates.length) continue;
-        const exact = moment.candidates.filter(candidate => candidate.match === 'exact').map(contextualCandidate);
+        const exact = moment.candidates.filter(candidate => candidate.match === 'exact');
         if (!exact.length) {
             add('chord', moment.index, moment.index, 'Chord candidate',
                 `No complete chord formula matches these simultaneous notes. Registry alternatives: ${candidateDetail(moment.candidates.map(contextualCandidate))}.`, 'candidate', 'above');
             continue;
         }
         const source = exact.length === 1 ? 'observed' : 'candidate';
-        add('chord', moment.index, moment.index, namesLabel(exact.map(candidate => candidate.name)),
-            `${exact.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(exact)}. The ensemble bass and harmonic function are unknown.`, source, 'above');
+        const choices = exact.map(writableCandidate);
+        add('chord', moment.index, moment.index, namesLabel(choices.map(candidate => candidate.name)),
+            `${choices.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(choices)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: choices });
         // Avoid presenting a partial set of Roman alternatives as a resolved reading.
-        if (exact.every(candidate => candidate.roman !== null)) {
-            const romans = [...new Set(exact.map(candidate => candidate.roman!))];
+        const readings = context.frame ? exact.map(contextualCandidate) : [];
+        if (readings.length && readings.every(candidate => candidate.roman !== null)) {
+            const romans = [...new Set(readings.map(candidate => candidate.roman!))];
             add('roman', moment.index, moment.index, namesLabel(romans),
                 `Conditional on the supplied ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode} key; no key or function is inferred.`, source, 'below');
         }
@@ -75,21 +89,24 @@ export function buildTabScoreAnnotations(
     }
 
     // Consecutive equal dyad intervals share one quiet label per explicit measure.
-    let dyadStart: number | null = null;
-    let dyadEnd: number | null = null;
-    let dyadLabel = '';
-    let dyadMeasure: number | null = null;
+    let dyads: TabSelectionAnalysis['moments'] = [];
     const flushDyad = () => {
-        if (dyadStart === null || dyadEnd === null) return;
-        add('interval', dyadStart, dyadEnd, dyadLabel,
-            'Observed vertical interval between the lower and upper note; no hidden chord or voice assignment is inferred.', 'observed', 'below');
-        dyadStart = dyadEnd = null;
+        const first = dyads[0];
+        if (!first?.interval) return;
+        const last = dyads[dyads.length - 1];
+        const distance = Math.abs(first.interval.semitones);
+        const pairs = dyads.slice(0, 3).map(moment => [...moment.notes].sort((a, b) => a.midi - b.midi).map(note => note.name).join(' + '));
+        const tail = dyads.length > pairs.length ? ` · +${dyads.length - pairs.length} more pairs` : '';
+        add('interval', first.index, last.index, first.interval.label,
+            `${distance} semitone${distance === 1 ? '' : 's'} apart · ${pairs.join(' · ')}${tail}`,
+            'observed', 'below', { evidenceNoteIds: dyads.flatMap(moment => moment.notes.map(note => note.id)) });
+        dyads = [];
     };
     for (const moment of analysis.moments) {
         if (moment.kind !== 'dyad' || !moment.interval) { flushDyad(); continue; }
-        if (dyadStart !== null && (moment.interval.label !== dyadLabel || moment.measure !== dyadMeasure || moment.index !== dyadEnd! + 1)) flushDyad();
-        if (dyadStart === null) { dyadStart = moment.index; dyadLabel = moment.interval.label; dyadMeasure = moment.measure; }
-        dyadEnd = moment.index;
+        const previous = dyads.at(-1);
+        if (previous && (previous.interval?.label !== moment.interval.label || previous.measure !== moment.measure || previous.index + 1 !== moment.index)) flushDyad();
+        dyads.push(moment);
     }
     flushDyad();
 
@@ -98,31 +115,45 @@ export function buildTabScoreAnnotations(
         // A specific repeated pattern explains a mixed run better than another generic span.
         if (run.contour === 'mixed' && analysis.repeatedPatterns.some(pattern => pattern.occurrences.some(occurrence => occurrence.start >= run.start && occurrence.end <= run.end))) continue;
         add('melody', run.start, run.end, contourLabels[run.contour],
-            `Observed note order: ${run.intervals.map(step => `${step.interval.direction === 'down' ? '−' : step.interval.direction === 'up' ? '+' : ''}${step.interval.label}`).join(' → ')}. Timing metadata is not interpreted by this order-only analysis.`, 'observed', 'below');
+            `Positions ${run.start + 1}–${run.end + 1}`, 'observed', 'below',
+            { evidenceNoteIds: run.noteIds, melodicSteps: run.intervals });
     }
     // Keep the score readable; the full ranked pattern set stays in the analysis snapshot.
-    analysis.repeatedPatterns.slice(0, 1).forEach((pattern, patternIndex) => {
+    const pattern = analysis.repeatedPatterns[0];
+    if (pattern) {
+        const ids = new Set<string>();
         for (const occurrence of pattern.occurrences) {
-            add('repeat', occurrence.start, occurrence.end, `Pattern ${patternIndex + 1}`,
-                `Repeated interval pattern (${pattern.semitones.map(interval => `${interval > 0 ? '+' : ''}${interval}`).join(', ')} semitones), observed ${pattern.occurrences.length} times. Timing metadata is not interpreted; this is not a confirmed rhythmic motif.`, 'observed', 'below');
+            for (let index = occurrence.start; index <= occurrence.end; index++) {
+                for (const note of momentsByIndex.get(index)?.notes ?? []) ids.add(note.id);
+            }
         }
-    });
+        const evidenceNoteIds = [...ids];
+        const steps = pattern.semitones.map(interval => interval > 0 ? `+${interval}` : String(interval)).join(' → ');
+        const positions = pattern.occurrences.slice(0, 3).map(({ start, end }) => `${start + 1}–${end + 1}`).join(', ');
+        const extra = pattern.occurrences.length > 3 ? ` · +${pattern.occurrences.length - 3} more` : '';
+        const detail = `${steps} semitones · ${pattern.occurrences.length} occurrences · Positions ${positions}${extra}`;
+        for (const occurrence of pattern.occurrences) {
+            add('repeat', occurrence.start, occurrence.end, 'Repeated intervals', detail, 'observed', 'below', { evidenceNoteIds });
+        }
+    }
     for (const arpeggio of analysis.arpeggios) {
         const candidates = arpeggio.candidates.map(contextualCandidate);
+        const notes = notesInSpan(arpeggio.start, arpeggio.end);
         add('arpeggio', arpeggio.start, arpeggio.end, `${namesLabel(candidates.map(candidate => candidate.name))} arpeggio?`,
-            `Consecutive single notes match the complete pitch collection of ${candidateDetail(candidates)}. This is an arpeggio candidate, not an assertion of the actual accompaniment.`, 'candidate', 'above');
+            pitchCollection(notes), 'candidate', 'above', { evidenceNoteIds: notes.map(note => note.id) });
     }
     for (const span of analysis.harmonicSpans) {
         if (span.basis !== 'whole-bar-collection') continue;
         const candidates = span.candidates.map(contextualCandidate);
-        const boundary = 'Only if this complete single-note bar is grouped as one harmonic collection. Bar boundaries do not establish harmonic duration or accompaniment.';
+        const notes = notesInSpan(span.start, span.end);
+        const evidence = { evidenceNoteIds: notes.map(note => note.id) };
         if (candidates.every(candidate => candidate.match === 'incomplete')) {
             add('arpeggio', span.start, span.end, `${namesLabel(candidates.map(candidate => candidate.name))} (no 5)?`,
-                `Possible omitted-fifth arpeggio: ${candidateDetail(candidates)}. Root, third and seventh are present; the fifth is not inserted. ${boundary}`, 'candidate', 'above');
+                `Whole bar as one chord · ${pitchCollection(notes)}`, 'candidate', 'above', evidence);
         }
         if (candidates.every(candidate => candidate.roman !== null)) {
             add('roman', span.start, span.end, `${namesLabel([...new Set(candidates.map(candidate => candidate.roman!))])}?`,
-                `Candidate readings: ${candidateDetail(candidates)}, conditional on the supplied ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode} key. ${boundary}`, 'candidate', 'below');
+                `Whole bar as one chord · ${candidateDetail(candidates)} · Supplied key ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode}`, 'candidate', 'below', evidence);
         }
     }
     for (const progression of analysis.progressionReadings) {

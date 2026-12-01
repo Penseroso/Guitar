@@ -25,3 +25,4 @@
 .rows .evidenceAction { width: auto; flex: 0 0 auto; margin-left: auto; }
 .rows .sourceChoice { width: auto; min-width: 0; flex: 1; }
 .keyDraft { border-top: 1px solid var(--workspace-border); padding: 4px 0 8px; }
+.iconAction { justify-content: center; }

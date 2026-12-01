@@ -24,14 +24,35 @@ describe('Harmony musical diagrams', () => {
         expect(within(list).getAllByRole('listitem').map(item => item.textContent).sort()).toEqual([...spoken].sort());
     });
 
+    it.each([
+        ['ii-v', 'ii-v', 'C → B ↓½', 'C to B, ½ step down'],
+        ['predominant', 'iv-v', 'E → D ↓1', 'E to D, whole step down'],
+        ['minor-sub', 'mixture', 'A ↔ A♭', 'A compared with A♭'],
+        ['tonic-sub', 'iii', 'E = E', 'E held as E'],
+    ] as const)('previews a supported connection in %s without selecting a tone', (kind, id, caption, spoken) => {
+        const example = examples(kind).find(item => item.id === id)!;
+        render(<RelationExampleView example={example} onOpenChord={vi.fn()} activeStep={null} />);
+        expect(screen.getByText(caption)).toBeTruthy();
+        expect(screen.getByRole('status').textContent).toBe(spoken);
+        expect(screen.queryByRole('button', { pressed: true })).toBeNull();
+    });
+
+    it('leaves the preview empty when the example supplies no connections', () => {
+        const example = { ...examples('dominant')[0], transitions: [] };
+        render(<RelationExampleView example={example} onOpenChord={vi.fn()} activeStep={null} />);
+        expect(screen.getByRole('status').textContent).toBe('');
+        expect(screen.getByRole('list', { name: 'Tone correspondence' }).children).toHaveLength(0);
+        expect(screen.queryByText('No link')).toBeNull();
+    });
+
     it('keeps numerical diagnostics collapsed and exposes them on demand', async () => {
         const user = userEvent.setup();
         render(<RelationExampleView example={examples('dominant')[0]} onOpenChord={vi.fn()} activeStep={null} />);
-        const details = screen.getByText('Details').closest('details')!;
+        const details = screen.getByText('Common and changed tones').closest('details')!;
         expect(details.open).toBe(false);
         expect(within(details).getByText(/Root distance:/)).toBeTruthy();
         expect(screen.getByText('P5 down / P4 up')).toBeTruthy();
-        await user.click(screen.getByText('Details'));
+        await user.click(screen.getByText('Common and changed tones'));
         expect(details.open).toBe(true);
     });
 
@@ -43,7 +64,7 @@ describe('Harmony musical diagrams', () => {
         await user.keyboard('{Enter}');
         expect(leadingTone.getAttribute('aria-pressed')).toBe('true');
         expect(screen.getByRole('button', { name: /^C, degree 1 in C, connected to selected tone$/ }).getAttribute('data-linked')).toBe('true');
-        expect(screen.getByText('B → C')).toBeTruthy();
+        expect(screen.getByText('B → C ↑½')).toBeTruthy();
         await user.keyboard('{Enter}');
         expect(leadingTone.getAttribute('aria-pressed')).toBe('false');
         expect(screen.queryByRole('button', { name: /connected to selected tone/ })).toBeNull();
@@ -56,6 +77,8 @@ describe('Harmony musical diagrams', () => {
         expect(screen.getByRole('button', { name: /^F#, .*connected to selected tone$/ }).getAttribute('data-linked')).toBe('true');
         expect(screen.getByRole('button', { name: /^A, .*connected to selected tone$/ }).getAttribute('data-linked')).toBe('true');
         expect(screen.getByRole('button', { name: /^D#, degree/ }).getAttribute('data-linked')).toBe('false');
+        expect(screen.getByText('F♯ → G ↑½')).toBeTruthy();
+        expect(screen.getByText('A → G ↓1')).toBeTruthy();
     });
 
     it('opens the canonical chord even when analysis notes use enharmonic aliases', async () => {
@@ -76,12 +99,44 @@ describe('Harmony musical diagrams', () => {
         expect(screen.getByLabelText('Tone correspondence').textContent).not.toContain(' to ');
     });
 
-    it('keeps A above B when the substitute is selected, with playing state on B only', () => {
+    it('shows a non-directional label for changed comparison tones', async () => {
+        const user = userEvent.setup();
+        const example = examples('minor-sub').find(item => item.id === 'mixture')!;
+        render(<RelationExampleView example={example} onOpenChord={vi.fn()} activeStep={null} />);
+        await user.click(screen.getByRole('button', { name: 'A, degree 3 in Fmaj7' }));
+        expect(screen.getByText('A ↔ A♭')).toBeTruthy();
+        expect(screen.getByRole('status').textContent).toBe('A compared with A♭');
+    });
+
+    it('places both captions on their own side of a selected middle chord', async () => {
+        const user = userEvent.setup();
+        render(<RelationExampleView example={examples('ii-v')[0]} onOpenChord={vi.fn()} activeStep={null} />);
+        const middle = screen.getByRole('button', { name: 'B, degree 3 in G7' });
+        await user.click(middle);
+        const arrival = screen.getByText('C → B ↓½'), departure = screen.getByText('B → C ↑½');
+        expect(parseFloat(arrival.style.left)).toBeLessThan(parseFloat(departure.style.left));
+        expect(screen.getByRole('status').textContent).toContain('C to B, ½ step down. B to C, ½ step up');
+    });
+
+    it('keeps A above B when the substitute is selected, with playing state on B only', async () => {
+        const user = userEvent.setup();
         const [original, substitute] = examples('tritone');
         const { rerender } = render(<RelationExampleView example={original} alternative={substitute} onOpenChord={vi.fn()} activeStep={1} />);
+        const comparison = screen.getByRole('table', { name: 'Tritone substitution comparison' });
+        const approachTitles = within(comparison).getAllByRole('columnheader');
+        expect(approachTitles.map(title => title.textContent)).toEqual(['A · Original dominantG7 → C', 'B · Tritone substituteD♭7 → C']);
+        expect(approachTitles[0].getAttribute('aria-current')).toBe('true');
+        expect([...comparison.querySelectorAll('tbody:first-of-type td')].map(cell => cell.textContent))
+            .toEqual(['B 3rd', 'C♭ ♭7', 'F ♭7', 'F 3rd']);
+        const disclosure = screen.getByText('Compare voice leading');
+        expect(disclosure.closest('details')!.open).toBe(false);
+        await user.click(disclosure);
+        expect(disclosure.closest('details')!.open).toBe(true);
         expect(screen.getAllByRole('heading', { level: 4 }).map(heading => heading.textContent)).toEqual(['A — Original dominant', 'B — Tritone substitute']);
         rerender(<RelationExampleView example={substitute} alternative={original} onOpenChord={vi.fn()} activeStep={1} />);
         expect(screen.getAllByRole('heading', { level: 4 }).map(heading => heading.textContent)).toEqual(['A — Original dominant', 'B — Tritone substitute']);
+        expect(approachTitles[1].getAttribute('aria-current')).toBe('true');
+        expect(disclosure.closest('details')!.open).toBe(true);
         const originalDiagram = screen.getByRole('region', { name: 'A — Original dominant' });
         const substituteDiagram = screen.getByRole('region', { name: 'B — Tritone substitute' });
         const originalB = within(originalDiagram).getByRole('button', { name: /^B, degree 3 in G7$/ });
@@ -95,6 +150,18 @@ describe('Harmony musical diagrams', () => {
         expect(destination(substituteDiagram)).toEqual(destination(originalDiagram));
         expect(originalDiagram.querySelectorAll('[data-playing="true"]')).toHaveLength(0);
         expect(substituteDiagram.querySelectorAll('[data-playing="true"]').length).toBeGreaterThan(0);
+    });
+
+    it('aligns the actual enharmonic guide pairs and root paths of the transposed examples', () => {
+        const [original, substitute] = exploreRelation({
+            kind: 'tritone', frame: { tonic: 'D', mode: 'major', lens: 'jazz-pop' }, target: { root: 'D', chordId: 'minor-7' },
+        }).examples;
+        render(<RelationExampleView example={substitute} alternative={original} onOpenChord={vi.fn()} activeStep={null} />);
+        const table = screen.getByRole('table');
+        expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent))
+            .toEqual(['A · Original dominantA7 → Dm7', 'B · Tritone substituteE♭7 → Dm7']);
+        expect(within(table).getAllByRole('cell').map(cell => cell.textContent))
+            .toEqual(['C♯ 3rd', 'D♭ ♭7', 'G ♭7', 'G 3rd', 'A → DP5 down / P4 up', 'E♭ → Dm2 down']);
     });
 
     it('badges an analytical slash bass in its own role row instead of moving it to the bottom', () => {
@@ -123,15 +190,18 @@ describe('Harmony musical diagrams', () => {
         const user = userEvent.setup();
         render(<RelationExampleView example={examples('dominant')[0]} onOpenChord={vi.fn()} activeStep={null} />);
         await user.click(screen.getByRole('button', { name: /^B, degree 3 in G7$/ }));
-        expect(screen.getByText('3rd → root · ½ step up')).toBeTruthy();
+        expect(screen.getByText('B → C ↑½')).toBeTruthy();
         await user.click(screen.getByRole('button', { name: /^B, degree 3 in G7/ }));
         await user.click(screen.getByRole('button', { name: /^G, degree 1 in G7$/ }));
-        expect(screen.getByText('Common tone')).toBeTruthy();
+        expect(screen.getByText('G = G')).toBeTruthy();
+        expect(screen.getByRole('status').textContent).toBe('G held as G');
+        await user.click(screen.getByRole('button', { name: /^D, degree 5 in G7/ }));
+        expect(screen.getByText('No link')).toBeTruthy();
+        expect(screen.queryByText('G = G')).toBeNull();
     });
 
     it('explains that rows are chord roles, not register', () => {
         render(<RelationExampleView example={examples('fifths')[0]} onOpenChord={vi.fn()} activeStep={null} />);
-        expect(screen.getByText(/Rows show each chord’s tone roles \(root at the bottom\), not pitch or register/)).toBeTruthy();
-        expect(screen.getByText(/their slope is not melodic direction/)).toBeTruthy();
+        expect(screen.getByText('Rows · chord roles, root at bottom')).toBeTruthy();
     });
 });

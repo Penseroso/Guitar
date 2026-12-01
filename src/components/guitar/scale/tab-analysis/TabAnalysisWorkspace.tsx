@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseAsciiTab, MAX_TAB_SOURCE_LENGTH } from '@/domain/tab/ascii';
 import { buildTabScoreAnnotations } from '@/domain/tab/annotations';
-import { TAB_TUNINGS } from '@/domain/tab/types';
+import type { ProjectReading } from '@/features/tab-analysis/project';
+import { TAB_TUNINGS, type TabDocument } from '@/domain/tab/types';
 import type { TabAnalysisAction, TabAnalysisState } from '@/features/tab-analysis/state';
 import { createScaleRef, resolveScaleRef, type ScaleRef } from '@/domain/scale/scale-ref';
 import { SCALE_REGISTRY } from '@/domain/scale/scales';
@@ -12,6 +13,8 @@ import { getKeyName, getMinorKeyName } from '@/domain/shared/keys';
 import { parseNoteName } from '@/domain/shared/spelling';
 import { RootDial } from '../../chord/RootDial';
 import { SwipePicker } from '../../harmony/SwipePicker';
+import { ProjectOpenControl, type OpenTabProject } from './ProjectOpenControl';
+import { LibrarySaveControl } from './LibrarySaveControl';
 import { TabScoreView, type TabDraftStatus } from './TabScoreView';
 import styles from './tab-analysis.module.css';
 
@@ -38,10 +41,11 @@ function scaleTitle(ref: ScaleRef | null) {
     return scale ? `${getKeyName(scale.tonic)} ${getScalePresentationName(scale.name)}` : 'No reference scale';
 }
 
-export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
+export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectReader }: {
     state: TabAnalysisState;
     dispatch: React.Dispatch<TabAnalysisAction>;
     exploredScale: ScaleRef;
+    projectReader?: React.Ref<OpenTabProject>;
 }) {
     const [contextOpen, setContextOpen] = useState(false);
     const [annotationsVisible, setAnnotationsVisible] = useState(true);
@@ -49,6 +53,14 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
     const [readingFile, setReadingFile] = useState(false);
     const [fileError, setFileError] = useState<string | null>(null);
     const readRevision = useRef(0);
+    const workspace = useRef<HTMLElement>(null);
+    const projectGuard = useRef<() => boolean>(null);
+    const composing = useRef(false);
+    const projectName = state.libraryEntry?.name || state.projectFileName || state.documentName.replace(/\.(txt|tab)$/i, '') || 'Untitled';
+    const [downloadStatus, setDownloadStatus] = useState<{ scoreId: number; filename: string } | null>(null);
+    const [projectGeneration, setProjectGeneration] = useState(0);
+    const reportReading = useCallback((document: TabDocument, reading: ProjectReading) =>
+        dispatch({ type: 'set-project-reading', document, reading }), [dispatch]);
     const fileInput = useRef<HTMLInputElement>(null);
     const sourceInput = useRef<HTMLTextAreaElement>(null);
     const contextElement = useRef<HTMLDetailsElement>(null);
@@ -64,6 +76,11 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
     const hasUnpitchedEvents = !!state.document?.moments.some(moment => moment.rest || moment.mutes?.length || moment.sustains?.length);
     const hasNotation = !!state.document?.meter || !!state.document?.moments.some(moment => moment.beatOffset || moment.rest || moment.mutes?.length || moment.sustains?.length
         || moment.notes.some(note => note.duration || note.techniques?.length));
+    // Keep grid and actions in place while a fret commits on pointer-down or blur.
+    const startsEmpty = !hasNotes && !hasNotation && !state.suppliedHarmony.length;
+    const [entryLayout, setEntryLayout] = useState({ scoreId: state.scoreId, scoreFirst: startsEmpty });
+    const scoreFirst = entryLayout.scoreId === state.scoreId ? entryLayout.scoreFirst : startsEmpty;
+    if (entryLayout.scoreId !== state.scoreId) setEntryLayout({ scoreId: state.scoreId, scoreFirst });
     const activeMomentId = state.activeCell?.momentId;
     const activePosition = activeMomentId && state.document ? state.document.moments.findIndex(moment => moment.id === activeMomentId) + 1 : 1;
     const keyTitle = state.context.frame ? `${state.context.frame.tonic} ${state.context.frame.mode}` : 'No key supplied';
@@ -78,6 +95,40 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
 
     useEffect(() => () => { readRevision.current += 1; }, []);
     const cancelRead = () => { readRevision.current += 1; setReadingFile(false); setFileError(null); };
+    const canUseProject = (message = 'Finish or cancel the current input before opening or saving a project.') => {
+        if (!composing.current && !projectGuard.current?.() && !workspace.current?.querySelector('[data-project-draft]')) {
+            if (fileError === message) setFileError(null);
+            return true;
+        }
+        setFileError(message);
+        return false;
+    };
+    const guardPointer = (event: React.PointerEvent | React.MouseEvent) => { if (!canUseProject()) event.preventDefault(); };
+    const canReplaceScore = () => canUseProject('Finish or cancel the current input before replacing the TAB.');
+    const guardImportPointer = (event: React.PointerEvent) => { if (!canReplaceScore()) event.preventDefault(); };
+    const downloadProject = async () => {
+        if (!canUseProject()) return;
+        setFileError(null);
+        try {
+            const { encodeTabProject, PROJECT_EXTENSION } = await import('@/features/tab-analysis/project');
+            const blob = new Blob([encodeTabProject(state)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = projectName.replace(/[\/\\:*?"<>|]/g, '_') + PROJECT_EXTENSION;
+            try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+            setDownloadStatus({ scoreId: state.scoreId, filename: link.download });
+        } catch (error) { setFileError(error instanceof Error ? error.message : 'The project could not be saved.'); }
+    };
+    const replaceProject: OpenTabProject = (project, name, entry) => {
+        dispatch({ type: 'open-project', project, entry, fileName: entry ? '' : name.replace(/(?:\.modus)?\.json$/i, '') });
+        setProjectGeneration(generation => generation + 1);
+        setDraftStatus(null);
+        setAnnotationsVisible(true);
+        cancelRead();
+        requestAnimationFrame(() => scoreHeading.current?.focus({ preventScroll: true }));
+    };
+    React.useImperativeHandle(projectReader, () => replaceProject);
     const loadFile = async (file: File | undefined) => {
         if (!file) return;
         const revision = ++readRevision.current;
@@ -97,40 +148,57 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
         }
     };
     const importTab = () => {
+        if (!canReplaceScore()) return;
         cancelRead();
         const result = parseAsciiTab(state.source, { tuningMidi: tuning.midi, capo: state.capo });
         dispatch({ type: 'parsed', result });
         if (result.ok) requestAnimationFrame(() => scoreHeading.current?.focus({ preventScroll: true }));
     };
     const example = () => {
+        if (!canReplaceScore()) return;
         cancelRead();
         const source = MIXED_EXAMPLE.split('\n').map((line, index) => `${getKeyName(tuning.midi[index] % 12)}${line.slice(1)}`).join('\n');
         const result = parseAsciiTab(source, { tuningMidi: tuning.midi, capo: state.capo });
-        dispatch({ type: 'set-source', source, name: 'Melody & harmony study' });
-        dispatch({ type: 'parsed', result });
+        dispatch({ type: 'load-example', result, name: 'Melody & harmony study' });
     };
-    return <section className={styles.workspace} aria-label="Tab analysis workspace">
+    const analysisContext = <>
+        <p className={styles.meta}>{hasNotation ? 'TAB patterns follow score order. View written time to inspect notation.' : 'Free timing · Positions are not beats.'}</p>
+        <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}>
+            {state.context.frame ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}
+        </button>
+    </>;
+    return <section ref={workspace} className={styles.workspace} aria-label="Tab analysis workspace"
+        onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}>
         <div className={styles.headingRow}>
-            <div><p className={styles.eyebrow}>TAB ANALYSIS</p><h1>Your music, note by note</h1></div>
             <div className={styles.actions}>
-                <button type="button" className={styles.textAction} onClick={() => fileInput.current?.click()}>Open text file</button>
-                <button type="button" className={styles.textAction} onClick={() => dispatch({ type: 'set-editor-open', open: !state.editorOpen })} aria-expanded={state.editorOpen}>Import text</button>
-                <button className={styles.textAction} type="button" onClick={example}>Try an example</button>
+                <div className={styles.actions} role="group" aria-label="Project files" data-timing-controls
+                    onPointerDownCapture={guardPointer} onMouseDownCapture={guardPointer}>
+                    <ProjectOpenControl className={styles.textAction} dispatch={dispatch} canUseProject={canUseProject} onOpen={replaceProject} />
+                    <LibrarySaveControl key={state.scoreId} state={state} entry={state.libraryEntry} defaultName={projectName}
+                        canUseProject={canUseProject} onSaved={entry => dispatch({ type: 'library-saved', scoreId: state.scoreId, previous: state.libraryEntry, entry })} />
+                    <button type="button" className={styles.textAction} onClick={() => void downloadProject()}>Download file</button>
+                </div>
+                <button type="button" className={styles.textAction} onClick={() => dispatch({ type: 'set-editor-open', open: !state.editorOpen })} aria-expanded={state.editorOpen}>Import TAB…</button>
             </div>
         </div>
+        {downloadStatus?.scoreId === state.scoreId && <p role="status" className={styles.meta}>Download started · {downloadStatus.filename}</p>}
         <input ref={fileInput} type="file" accept=".txt,.tab,text/plain" aria-label="Open a text tab file" className={styles.fileInput}
             onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void loadFile(file); }} />
         {readingFile && <div className={styles.fileStatus} role="status">Reading file… <button className={styles.textAction} type="button" onClick={cancelRead}>Cancel</button></div>}
         {fileError && <p className={styles.error} role="alert">{fileError}</p>}
         {state.editorOpen && <div className={styles.inputArea}>
-            <label className={styles.inputLabel} htmlFor="tab-source">Paste or write a six-string tab</label>
+            <div className={styles.actions}>
+                <button type="button" className={styles.textAction} onClick={() => fileInput.current?.click()}>Import TAB file</button>
+                <button className={styles.textAction} type="button" data-timing-controls onPointerDown={guardImportPointer} onClick={example}>Try an example</button>
+            </div>
+            <label className={styles.inputLabel} htmlFor="tab-source">Paste TAB</label>
             <textarea ref={sourceInput} id="tab-source" className={styles.sourceInput} value={state.source} spellCheck={false} autoCapitalize="off" autoCorrect="off"
-                aria-describedby="tab-input-hint" placeholder={'e|----------------|\nB|----------------|\nG|----------------|\nD|----------------|\nA|----------------|\nE|----------------|'}
+                aria-describedby="tab-input-hint" placeholder={'      G7\ne|1---1|\nB|x---0|\nG|x---0|\nD|x---0|\nA|x---2|\nE|x---3|'}
                 onChange={event => { cancelRead(); dispatch({ type: 'edit-source', source: event.target.value }); }} />
             <div className={styles.inputFooter}>
                 <p id="tab-input-hint" className={styles.meta}>Six aligned lines, frets 0–36. h/p, slides, ~ and numeric bends (5b7r5) are retained. Spacing does not encode rhythm.</p>
                 <div className={styles.actions}>
-                    <button className={styles.primary} type="button" disabled={!state.source.trim() || readingFile} onClick={importTab}>Import tab</button>
+                    <button className={styles.primary} type="button" data-timing-controls disabled={!state.source.trim() || readingFile} onPointerDown={guardImportPointer} onClick={importTab}>Import tab</button>
                 </div>
             </div>
         </div>}
@@ -161,10 +229,10 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
                             const [group, name] = value.split('::'); dispatch({ type: 'set-scale', scale: createScaleRef(group, name, scale.tonic) });
                         }} />
                     </div>}
-                    <p className={styles.meta}>A comparison collection. It does not establish the key of the music.</p>
+                    <p className={styles.meta}>For comparing scale degrees.</p>
                 </div>
                 <div ref={keyControls} className={styles.contextGroup}>
-                    <div className={styles.sectionHeading}><h2>Key reference</h2>{state.context.frame && <button type="button" className={styles.textAction} onClick={() => dispatch({ type: 'set-frame', frame: null })}>Clear key</button>}</div>
+                    <div className={styles.sectionHeading}><h2>Supplied key</h2>{state.context.frame && <button type="button" className={styles.textAction} onClick={() => dispatch({ type: 'set-frame', frame: null })}>Clear key</button>}</div>
                     {state.context.frame ? <div className={styles.pitchControls}>
                         <RootDial label="Key tonic" displayName={state.context.frame.tonic} value={parseNoteName(state.context.frame.tonic)?.pitchClass ?? 0} onChange={tonic => dispatch({ type: 'set-frame', frame: { ...state.context.frame!, tonic: (state.context.frame!.mode === 'minor' ? getMinorKeyName : getKeyName)(tonic) } })} />
                         <SwipePicker label="Key mode" value={state.context.frame.mode} options={[{ value: 'major', label: 'Major' }, { value: 'minor', label: 'Minor' }]}
@@ -174,33 +242,38 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale }: {
                                     tonic: (mode === 'minor' ? getMinorKeyName : getKeyName)(tonic.pitchClass) } });
                             }} />
                     </div> : <button className={styles.textAction} type="button" onClick={() => dispatch({ type: 'set-frame', frame: { tonic: 'C', mode: 'major', lens: 'jazz-pop' } })}>Set a key</button>}
-                    <p className={styles.meta}>Pinned reference for this score, not a detected key. Patterns: major ii–V–I, V–I, IV–I; minor V–i, iv–i. Roman labels are conditional; accidentals use a major-scale reference in both modes.</p>
+                    <details className={styles.disclosure}>
+                        <summary>Roman numerals &amp; patterns</summary>
+                        <p className={styles.meta}>Major · ii–V–I, V–I, IV–I</p>
+                        <p className={styles.meta}>Minor · V–i, iv–i</p>
+                        <p className={styles.meta}>Numerals use your key. Accidentals follow the major scale in both modes.</p>
+                    </details>
                 </div>
             </div>
         </details>
         {state.document && state.selection && <div className={styles.resultLayout}>
             <div className={styles.scoreSection}>
-                <div className={styles.sectionHeading}><h2 ref={scoreHeading} tabIndex={-1}>Your tab</h2><span className={styles.meta}>{state.documentName || 'Untitled'} · {state.document.measureCount} bars · {state.document.moments.length} positions</span></div>
-                <p className={styles.meta}>{hasNotation ? 'TAB patterns follow score order. View written time to inspect notation.' : 'Free timing · Positions are not beats.'}</p>
+                <div className={styles.sectionHeading}><h2 ref={scoreHeading} tabIndex={-1}>Your tab</h2><span className={styles.meta}>{state.libraryEntry?.name || state.documentName || state.projectFileName || 'Untitled'} · {state.document.measureCount} {state.document.measureCount === 1 ? 'bar' : 'bars'} · {state.document.moments.length} {state.document.moments.length === 1 ? 'position' : 'positions'}</span></div>
+                {!scoreFirst && analysisContext}
                 <div className={styles.analysisToolbar}>
-                    <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}>
-                        {state.context.frame ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}
-                    </button>
                     <p className={styles.meta} role="status" aria-label="Analysis status">{!hasNotes
-                        ? hasUnpitchedEvents ? 'No pitched notes to analyze. Notation stays editable.' : 'Click a string and type a fret to begin.'
+                        ? hasUnpitchedEvents ? 'No pitched notes to analyze. Notation stays editable.' : 'Select a string and enter a fret.'
                         : state.analysisStatus === 'stale' ? 'Score or context changed. Read TAB patterns again to update annotations.'
                         : state.analysisStatus === 'fresh' ? `Analyzed whole score. ${annotations.length ? 'Select a score annotation for its evidence.' : 'No supported pattern found in this score.'}`
                             : 'Ready to read TAB patterns across the score.'}</p>
                 </div>
-                <TabScoreView document={state.document} selection={state.selection} extend={false} focusedNoteId={null}
+                <TabScoreView scoreFirst={scoreFirst} key={projectGeneration} projectGuard={projectGuard} onReadingChange={reportReading} document={state.document} selection={state.selection} extend={false} focusedNoteId={null}
                     readingReferences={readingReferences}
                     harmony={state}
-                    patternActions={<div className={styles.actions}>
-                        <button className={styles.primary} type="button" disabled={draftStatus === 'invalid' || (!hasNotes && draftStatus !== 'note')}
-                            onClick={() => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); }}>Read TAB patterns</button>
-                        {state.analysisStatus === 'fresh' && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
-                            onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
-                    </div>}
+                    patternActions={<>
+                        {scoreFirst && analysisContext}
+                        <div className={styles.actions}>
+                            <button className={styles.primary} type="button" disabled={draftStatus === 'invalid' || (!hasNotes && draftStatus !== 'note')}
+                                onClick={() => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); }}>Read TAB patterns</button>
+                            {state.analysisStatus === 'fresh' && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
+                                onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
+                        </div>
+                    </>}
                     scoreFooter={<>
                         <div className={styles.scoreTools}>
                             <button className={styles.textAction} type="button" disabled={state.past.length === 0} onClick={() => dispatch({ type: 'undo' })}>Undo</button>

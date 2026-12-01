@@ -34,13 +34,15 @@ function chordEvidence(document: TabDocument, chords: readonly SuppliedChordRow[
         ...(noteIds.length ? { noteIds: [...new Set(noteIds)] } : {}) };
 }
 
-export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, selected, onToggleNote, onRevealEvidence, onSetKeyReference }: {
+export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, selected, sharedProgression, sharedMelody, onToggleNote, onRevealEvidence, onSetKeyReference }: {
     document: TabDocument;
     rows: readonly SuppliedChordRow[];
     mode: ChordPlacementMode;
     frame: TonalFrame | null;
     written?: TabAcrossBarsWrittenTimeSnapshot;
     selected: readonly string[];
+    sharedProgression?: ReturnType<typeof observeSuppliedProgression>;
+    sharedMelody?: ReturnType<typeof analyzeSuppliedMelody>;
     onToggleNote: (id: string) => void;
     onRevealEvidence?: (target: TabEvidenceTarget, origin: HTMLElement) => void;
     onSetKeyReference?: (frame: TonalFrame) => void;
@@ -48,9 +50,10 @@ export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, 
     const [progressionPage, setProgressionPage] = useState(0);
     const [selectionPage, setSelectionPage] = useState(0);
     const [melodyPage, setMelodyPage] = useState(0);
-    const progression = useMemo(() => observeSuppliedProgression(rows, mode, frame), [rows, mode, frame]);
-    const melody = useMemo(() => analyzeSuppliedMelody(document, progression, mode, selected, written),
-        [document, progression, mode, selected, written]);
+    const progression = useMemo(() => sharedProgression ?? observeSuppliedProgression(rows, mode, frame), [sharedProgression, rows, mode, frame]);
+    const unassignedLabel = progression.conflict || progression.needsReview ? 'Chord placement unresolved' : 'No chord at onset';
+    const melody = useMemo(() => sharedMelody ?? analyzeSuppliedMelody(document, progression, mode, selected, written),
+        [sharedMelody, document, progression, mode, selected, written]);
     const progressionPageIndex = pageFor(progressionPage, progression.transitions.length);
     const visibleTransitions = useMemo(() => progression.transitions.slice(progressionPageIndex * PAGE_SIZE, (progressionPageIndex + 1) * PAGE_SIZE),
         [progression.transitions, progressionPageIndex]);
@@ -128,7 +131,8 @@ export function SuppliedHarmonyAnalysis({ document, rows, mode, frame, written, 
                     <button type="button" className={`${shared.action} ${styles.sourceChoice}`} aria-label={`Remove ${note.name} from melody, position ${note.position + 1}, string ${note.string + 1}`}
                         onClick={() => onToggleNote(note.id)}>
                         <strong>{note.name} · Position {note.position + 1} · String {note.string + 1}</strong>
-                        <span>{note.chord ? `${note.chord.chord.name} · ${formattedDegree(note.degree)}` : 'No chord at onset'}</span>
+                        <span>{note.chord ? `${note.chord.chord.name} · ${formattedDegree(note.degree)}`
+                            : mode === 'written-time' && !note.writtenStart ? 'Written start unknown' : unassignedLabel}</span>
                     </button>
                     {onRevealEvidence && <button type="button" className={`${shared.action} ${styles.evidenceAction}`} data-evidence-action="true"
                         aria-label={`Show on tab: ${note.name}, position ${note.position + 1}, string ${note.string + 1}`}

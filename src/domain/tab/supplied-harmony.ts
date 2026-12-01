@@ -115,6 +115,8 @@ export function prepareSuppliedChord(document: TabDocument, scoreId: number, ori
     } };
 }
 
+export type WrittenChordRelation = 'starts-within' | 'carry-in';
+
 interface NoteRelationship {
     noteId: string;
     momentId: string;
@@ -130,6 +132,7 @@ interface NoteRelationship {
     scaleDegree: string | null;
     inScale: boolean | null;
     written?: {
+        relation: WrittenChordRelation;
         interval: TabAcrossBarsWrittenTimeSnapshot['data']['intervals'][number];
         overlap: { start: TabExactFraction; end: TabExactFraction };
     };
@@ -183,11 +186,13 @@ export function describeSuppliedChord(document: TabDocument, row: SuppliedChordR
     for (const note of written.data.intervals) {
         const onset = parseExactTime(note.start)!;
         const release = parseExactTime(note.end)!;
-        const start = compareExactTimes(onset, placement.start) < 0 ? placement.start : onset;
+        const carriesIn = compareExactTimes(onset, placement.start) < 0;
+        const start = carriesIn ? placement.start : onset;
         const end = compareExactTimes(release, placement.end) > 0 ? placement.end : release;
         if (compareExactTimes(start, end) >= 0) continue;
         add(note.noteId, note.momentId, note.momentIndex, note.sourceMeasure, note.string, note.midi,
-            { interval: note, overlap: { start: serializeExactTime(start), end: serializeExactTime(end) } });
+            { relation: carriesIn ? 'carry-in' : 'starts-within', interval: note,
+                overlap: { start: serializeExactTime(start), end: serializeExactTime(end) } });
     }
     return { notes, roman, invalidNotes, timing: written.data.populationCoverage };
 }

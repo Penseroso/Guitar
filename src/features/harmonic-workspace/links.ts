@@ -1,8 +1,9 @@
 import type { ChordRef, RelationQuery, TonalFrame } from '@/domain/harmony/types';
 import type { ScaleRef } from '@/domain/scale/scale-ref';
 import { resolveScaleRef } from '@/domain/scale/scale-ref';
-import { getKeyName, getMinorKeyName } from '@/domain/shared/keys';
+import { getKeyName } from '@/domain/shared/keys';
 import { parseNoteName } from '@/domain/shared/spelling';
+import { spellChordToneName } from '@/domain/chord/engine/presentation';
 import type { ChordReading } from '@/domain/chord/reverse/readings';
 import { engineEntry } from '@/domain/chord/engine/catalog';
 
@@ -14,7 +15,7 @@ export interface ScaleHarmonySelection {
 /** A link changes the explored target, never the established tonal frame. */
 export function linkChordToHarmony(query: RelationQuery, chord: ChordRef): RelationQuery {
     const sameTarget = query.target.root === chord.root && query.target.chordId === chord.chordId && query.target.bass === chord.bass;
-    if (sameTarget) return { ...query, target: { ...chord } };
+    if (sameTarget) return query;
     const next = { ...query, target: { ...chord } };
     delete next.context;
     return next;
@@ -35,15 +36,18 @@ export function linkScaleToHarmony(query: RelationQuery, selection: ScaleHarmony
 export function frameForScaleRef(source: ScaleRef, current: TonalFrame): TonalFrame | null {
     const scale = resolveScaleRef(source);
     if (!scale || scale.group !== 'Diatonic Modes') return null;
-    if (scale.name === 'Ionian') return { ...current, tonic: getKeyName(source.tonic), mode: 'major' };
-    if (scale.name === 'Aeolian') return { ...current, tonic: getMinorKeyName(source.tonic), mode: 'minor' };
-    return null;
+    if (scale.name !== 'Ionian' && scale.name !== 'Aeolian') return null;
+    // Scale spells both collections with getKeyName, including the chord it sends to Harmony.
+    return { ...current, tonic: getKeyName(scale.tonic), mode: scale.name === 'Ionian' ? 'major' : 'minor' };
 }
 
 export function chordRefFromReading(reading: ChordReading): ChordRef {
-    const root = getKeyName(reading.rootPitchClass);
-    const bass = reading.bassPitchClass === reading.rootPitchClass ? undefined : getKeyName(reading.bassPitchClass);
-    return { root, chordId: reading.chordId, ...(bass ? { bass } : {}) };
+    const ref = { root: getKeyName(reading.rootPitchClass), chordId: reading.chordId };
+    if (reading.bassPitchClass === reading.rootPitchClass) return ref;
+    const bass = reading.bass.degree
+        ? spellChordToneName(reading.rootPitchClass, reading.bass.degree, reading.bassPitchClass - reading.rootPitchClass)
+        : getKeyName(reading.bassPitchClass);
+    return { ...ref, bass };
 }
 
 export function chordRefPitchClass(chord: ChordRef): number | null {

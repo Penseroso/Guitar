@@ -79,7 +79,7 @@ describe('parseAsciiTab', () => {
     it('retains muted-only positions as empty pitch observations without inventing rests', () => {
         const result = parseAsciiTab(one('x--0--X'));
         expect(result.ok).toBe(true);
-        expect(result.diagnostics).toHaveLength(2);
+        expect(result.diagnostics).toEqual([{ severity: 'warning', message: '2 mute marks (x).' }]);
         if (result.ok) {
             expect(result.document.moments.map(moment => moment.notes.length)).toEqual([0, 1, 0]);
             expect(result.document.moments.map(moment => moment.column)).toEqual([2, 5, 8]);
@@ -105,6 +105,66 @@ describe('parseAsciiTab', () => {
         const context = { scale: null, chord: null, frame: null };
         const analysis = analyzeTabSelection(document, { start: 0, end: 3 }, context);
         expect(buildTabScoreAnnotations(analysis, context).filter(item => item.kind === 'arpeggio')).toEqual([]);
+    });
+
+    it('binds only chord names over exact onsets within each block and preserves the raw header', () => {
+        const source = ['  c    G7', one('10---2--'), '', '  Am', one('5--')].join('\n');
+        const result = parseAsciiTab(source);
+        expect(result).toMatchObject({ ok: true, document: { source }, diagnostics: [], chords: [
+            { momentId: 'moment-0', chord: { root: 'C', chordId: 'major' } },
+            { momentId: 'moment-1', chord: { root: 'G', chordId: 'dominant-7' } },
+            { momentId: 'moment-2', chord: { root: 'A', chordId: 'minor' } },
+        ] });
+    });
+
+    it('keeps unsupported names in source while binding their aligned neighbours', () => {
+        const source = '  G99      C/E|' + '\n' + one('0--------5');
+        expect(parseAsciiTab(source)).toMatchObject({ ok: true, document: { source },
+            chords: [{ momentId: 'moment-1', chord: { root: 'C', bass: 'E' } }],
+            diagnostics: [{ message: 'G99 kept in source. Unsupported chord name.' }],
+        });
+    });
+
+    it('never moves a label over the second digit of a fret or the gap before a chord', () => {
+        const result = parseAsciiTab('   C   G7\n' + one('10---2'));
+        expect(result).toMatchObject({ ok: true, chords: [{ momentId: 'moment-1' }], diagnostics: [
+            { line: 1, column: 4, message: expect.stringContaining('No position') },
+        ] });
+    });
+
+    it.each([
+        ['separate line', '  G7\n\n' + one('0--'), 0],
+        ['stacked headings', '  G7\n  Am\n' + one('0--'), 0],
+        ['prose', '  A chorus\n' + one('0--'), 0],
+        ['tab stop', '\tG7\n' + one('0--'), 0],
+        ['differently indented rows', '  G7\n ' + one('0--'), 0],
+        ['capo shape or concert pitch', '  G7\n' + one('0--'), 2],
+    ] as const)('keeps %s in source without assigning a chord', (_, source, capo) => {
+        const result = parseAsciiTab(source, { capo });
+        expect(result).toMatchObject({ ok: true, document: { source } });
+        expect(result).not.toHaveProperty('chords');
+        expect(result.diagnostics.length).toBeGreaterThan(0);
+    });
+
+    it('reads aligned headers with paste-only bare rows and retains the position limit', () => {
+        const source = ['    G7', '1   1', 'x   0', 'x   0', 'x   0', 'x   2', 'x   3'].join('\n');
+        expect(parseAsciiTab(source)).toMatchObject({ ok: true, chords: [{ momentId: 'moment-1' }], diagnostics: [{ message: '5 mute marks (x).' }] });
+        const header = '  ' + 'C '.repeat(MAX_TAB_MOMENTS);
+        const atLimit = parseAsciiTab(header + '\n' + one('0-'.repeat(MAX_TAB_MOMENTS)));
+        expect(atLimit.ok && atLimit.chords).toHaveLength(MAX_TAB_MOMENTS);
+        expect(parseAsciiTab(header + '\n' + one('0-'.repeat(MAX_TAB_MOMENTS + 1))).ok).toBe(false);
+    });
+
+    it('bounds feedback for many unplaced labels to one warning at the first unplaced column', () => {
+        const source = '  ' + 'G '.repeat(32_700) + '\n' + one('0');
+        const result = parseAsciiTab(source);
+        expect(result).toMatchObject({ ok: true, document: { source }, chords: [{ momentId: 'moment-0' }],
+            diagnostics: [{ line: 1, column: 5, message: expect.stringContaining('32,699 chord labels') }],
+        });
+        const hugeSymbol = 'G' + '9'.repeat(32_000);
+        const unsupported = parseAsciiTab('  ' + hugeSymbol + '\n' + one('0'));
+        expect(unsupported.ok).toBe(true);
+        expect(unsupported.diagnostics[0].message.length).toBeLessThan(120);
     });
 
     it('keeps pitched observations when a different string is muted in the same column', () => {

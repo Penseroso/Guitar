@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback, useReducer } from 'react';
+import { flushSync } from 'react-dom';
 import {CHORD_FAMILIES,CHORD_REGISTRY_LIST} from '@/domain/chord/registry';
 import {getChordTypeLabel,getChordTypeSuffix} from '@/domain/chord/helpers';
 import {engineEntry} from '@/domain/chord/engine/catalog';
@@ -16,6 +17,7 @@ import {
     reduceHarmonicWorkspaceState,
 } from '../../features/harmonic-workspace/state';
 import { ScaleModeWorkspace } from './scale/ScaleModeWorkspace';
+import { ProjectOpenControl, type OpenTabProject } from './scale/tab-analysis/ProjectOpenControl';
 import { TabAnalysisWorkspace } from './scale/tab-analysis/TabAnalysisWorkspace';
 import { createTabAnalysisState, reduceTabAnalysis } from '@/features/tab-analysis/state';
 import { ChoiceGroup } from './chord/ChoiceGroup';
@@ -97,6 +99,8 @@ export default function ClientApp() {
 
     // --- State: Scale Mode ---
     const [scaleWorkflow, setScaleWorkflow] = useState<'explore' | 'analyze'>('explore');
+    const projectReader = useRef<OpenTabProject>(null);
+    const composing = useRef(false);
     // Owned above the conditional workspaces so mode switches retain the source and context.
     const [tabAnalysis, dispatchTabAnalysis] = useReducer(reduceTabAnalysis, undefined, createTabAnalysisState);
     const {
@@ -128,7 +132,8 @@ export default function ClientApp() {
 
     // --- State: Chord Mode ---
     const [chordType, setChordType] = useState('major');
-    const [chordBassTone, setChordBassTone] = useState<string | null | undefined>(undefined);
+    const [chordFromHarmony, setChordFromHarmony] = useState<ChordRef | null>(null);
+    const chordBassTone = useMemo(() => chordFromHarmony ? chordRefBassTone(chordFromHarmony) : undefined, [chordFromHarmony]);
     const [chordPlayingContext, setChordPlayingContext] = useState<ResolvedRequest['interpretation']['context']>('standalone');
 
     // --- State: Chord Mode — Reverse ("Name a shape") ---
@@ -265,8 +270,9 @@ export default function ClientApp() {
     // --- Handlers ---
     const fretboardContainerRef = useRef<HTMLDivElement>(null);
     const openHarmonyFromChord = useCallback((chord: ChordRef) => {
-        setHarmonyQuery(linkChordToHarmony(harmonyQuery, chord));
-        setHarmonySourceScaleRef(null);
+        const next = linkChordToHarmony(harmonyQuery, chord);
+        setHarmonyQuery(next);
+        if (next !== harmonyQuery) setHarmonySourceScaleRef(null);
         setHarmonyReturnMode(null);
         setMode('harmony');
     }, [harmonyQuery, setHarmonyQuery]);
@@ -302,7 +308,8 @@ export default function ClientApp() {
         if (pitchClass === null) return;
         setSelectedKey(pitchClass);
         setChordType(chord.chordId);
-        setChordBassTone(chordRefBassTone(chord));
+        const { root, chordId, bass } = chord;
+        setChordFromHarmony({ root, chordId, ...(bass ? { bass } : {}) });
         setChordIntent('forward');
         setHarmonyReturnMode('chord');
         setMode('chord');
@@ -332,9 +339,20 @@ export default function ClientApp() {
     }, [mode, fingering, selectedKey]);
 
     return (
-        <div className="min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 overflow-x-hidden font-sans">
+        <div onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}
+            className="min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 overflow-x-hidden font-sans">
             <div className={`w-full ${mode === 'scale' && scaleWorkflow === 'explore' ? 'max-w-[1800px]' : 'max-w-6xl'} grid grid-cols-1 lg:grid-cols-12 gap-8 items-start`}>
-                <div className="col-span-1 lg:col-span-8"><WorkspaceHeader mode={mode} onModeChange={(next) => { setHarmonyReturnMode(null); if (next === 'chord') setChordBassTone(undefined); setMode(next); }} /></div>
+                <div className="col-span-1 lg:col-span-8"><WorkspaceHeader mode={mode} projectControl={!(mode === 'scale' && scaleWorkflow === 'analyze') &&
+                    <ProjectOpenControl className="min-h-11 min-w-11 px-1 text-sm text-[var(--workspace-muted)] hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--workspace-focus)]"
+                        canUseProject={() => !composing.current} dispatch={dispatchTabAnalysis} onOpen={(project, name, entry) => {
+                            flushSync(() => { setMode('scale'); setScaleWorkflow('analyze'); setHarmonyReturnMode(null); });
+                            projectReader.current?.(project, name, entry);
+                        }} />} onModeChange={(next) => {
+                    if (next === mode) return;
+                    setHarmonyReturnMode(null);
+                    if (next === 'chord') setChordFromHarmony(null);
+                    setMode(next);
+                }} /></div>
 
                 {mode === 'scale' && (
                     <div className="col-span-1 lg:col-span-12 min-w-0">
@@ -343,7 +361,7 @@ export default function ClientApp() {
                                 onChange={value => setScaleWorkflow(value as 'explore' | 'analyze')}
                                 options={[{ value: 'explore', label: 'Explore scales' }, { value: 'analyze', label: 'Analyze tab' }]} />
                         </div>
-                        {scaleWorkflow === 'analyze' ? <TabAnalysisWorkspace state={tabAnalysis} dispatch={dispatchTabAnalysis} exploredScale={scaleRef} /> : <ScaleModeWorkspace
+                        {scaleWorkflow === 'analyze' ? <TabAnalysisWorkspace projectReader={projectReader} state={tabAnalysis} dispatch={dispatchTabAnalysis} exploredScale={scaleRef} /> : <ScaleModeWorkspace
                             scaleRef={scaleRef}
                             analysis={scaleAnalysis}
                             selectedChordId={selectedChordId}
@@ -393,14 +411,18 @@ export default function ClientApp() {
                     <div className="col-span-1 lg:col-span-12 min-w-0">
                         <ChordModeWorkspace
                             intent={chordIntent} onIntentChange={setChordIntent}
-                            onExploreHarmony={() => openHarmonyFromChord({ root: getKeyName(selectedKey), chordId: chordType })}
+                            onExploreHarmony={() => openHarmonyFromChord(chordFromHarmony ?? { root: getKeyName(selectedKey), chordId: chordType })}
                             onReturnToHarmony={harmonyReturnMode === 'chord' ? () => { setHarmonyReturnMode(null); setMode('harmony'); } : undefined}
-                            chordType={chordType} onChordTypeChange={(next) => { setChordBassTone(undefined); setChordType(next); }}
+                            chordType={chordType} onChordTypeChange={(next) => {
+                                if (next !== chordType) { setChordFromHarmony(null); setChordType(next); }
+                            }}
                             chordSelectorGroups={CHORD_SELECTOR_GROUPS}
-                            root={selectedKey} onRootChange={(next) => { setChordBassTone(undefined); setSelectedKey(next); }}
+                            root={selectedKey} onRootChange={(next) => {
+                                if (next !== selectedKey) { setChordFromHarmony(null); setSelectedKey(next); }
+                            }}
                             explorationPanel={<ChordExplorationPanel
                                 key={`${chordType}:${selectedKey}`}
-                                context={chordPlayingContext} engine={exploration}
+                                rootPitchClass={selectedKey} context={chordPlayingContext} engine={exploration}
                                 onContextChange={(context) => {
                                     if (activeFutureVoicingId) handleSelectFutureVoicing(activeFutureVoicingId);
                                     setChordPlayingContext(context);

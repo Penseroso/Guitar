@@ -68,8 +68,10 @@ export function observeEnding(frame: TonalFrame, before: ResolvedHarmonyChord, t
         output.status = 'unsupported'; output.observations = ['No supported cadence pattern established by this pair'];
         return finish('Unclassified motion');
     }
-    const motion = authentic ? (picardy ? 'V–I · major tonic in minor' : 'V–I motion')
-        : plagal ? 'IV/iv–I motion' : deceptive ? `V–${frame.mode === 'major' ? 'vi' : '♭VI'} motion`
+    const tonicNumeral = policy.minor ? 'i' : 'I';
+    const subdominantNumeral = before.tones.some(tone => tone.degree === 'b3') ? 'iv' : 'IV';
+    const motion = authentic ? (picardy ? 'V–I · major tonic in minor' : `V–${tonicNumeral} motion`)
+        : plagal ? `${subdominantNumeral}–${tonicNumeral} motion` : deceptive ? `V–${frame.mode === 'major' ? 'vi' : '♭VI'} motion`
             : phrygian ? 'iv6–V · ♭6–5 bass' : 'Arrival on V';
     if (context.phraseEnding === false) {
         checks.push({ id: 'phrase-ending', label: 'Phrase ending', state: 'fail' });
@@ -89,6 +91,7 @@ export function observeEnding(frame: TonalFrame, before: ResolvedHarmonyChord, t
         if (!context.soprano) output.missing.push('Final soprano note');
     }
     if (context.soprano && !target.tones.some(tone => tone.pitchClass === note(context.soprano!).pitchClass)) {
+        checks.push({ id: 'soprano-resolution', label: 'Final soprano resolution observed', state: 'unknown' });
         output.missing.push('Final non-chord tone: supply its resolution before classifying');
     }
     if (output.missing.length) {
