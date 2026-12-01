@@ -15,7 +15,8 @@ import { isValidTabMeter } from '@/domain/tab/input-capabilities';
 import { observeTabAcrossBarsWrittenTime, type TabAcrossBarsWrittenTimeSnapshot } from '@/domain/tab/written-time-across-bars';
 import { AcrossBarsWrittenTimePanel } from './AcrossBarsWrittenTimePanel';
 import type { TabWrittenPointReferences } from '@/domain/tab/written-point-analysis';
-import { resolveSuppliedHarmony, type SuppliedTabChord } from '@/domain/tab/supplied-harmony';
+import { prepareSuppliedChord, resolveSuppliedHarmony, type SuppliedChordRow, type SuppliedTabChord } from '@/domain/tab/supplied-harmony';
+import { ScoreChordEditor } from './ScoreChordEditor';
 import { SuppliedHarmonyPanel } from './SuppliedHarmonyPanel';
 import { resolveTabEvidence, type TabEvidenceTarget } from './tab-evidence';
 import { adjacentMelodyCell, type MelodyCell } from './tab-melody-selection';
@@ -37,6 +38,7 @@ interface MelodyPicker {
     read: (ids: string[]) => void;
     cells: readonly MelodyCell[];
     byCell: ReadonlyMap<string, MelodyCell>;
+    singleNotes: readonly MelodyCell[];
     cursor: MelodyCell;
     picked: ReadonlyMap<string, string>;
 }
@@ -68,13 +70,14 @@ function techniquePresentation(note: TabNote, notes: ReadonlyMap<string, TabNote
 }
 
 // Panel-only changes should not rebuild the score grid when its reading has not changed.
-function ScoreSystems({ layer, renderSystems, tools, scoreFirst }: {
+function ScoreSystems({ layer, renderSystems, tools, scoreFirst, panelDraftOpen }: {
     layer: ScoreHarmonyLayer | null;
-    renderSystems: (layer: ScoreHarmonyLayer | null) => React.ReactElement[];
+    renderSystems: (layer: ScoreHarmonyLayer | null, panelDraftOpen: boolean) => React.ReactElement[];
     tools: React.ReactElement;
+    panelDraftOpen: boolean;
     scoreFirst: boolean;
 }) {
-    const systems = useMemo(() => renderSystems(layer), [layer, renderSystems]);
+    const systems = useMemo(() => renderSystems(layer, panelDraftOpen), [layer, renderSystems, panelDraftOpen]);
     return <>{scoreFirst ? [systems[0], tools, ...systems.slice(1)] : [tools, ...systems]}</>;
 }
 
@@ -170,6 +173,19 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const writtenDetails = useRef<HTMLDivElement>(null);
     const timingDetails = useRef<HTMLDivElement>(null);
     const showDetails = useRef<'written' | 'timing' | null>(null);
+    const chordSlotButtons = useRef(new Map<string, HTMLButtonElement>());
+    const chordFocus = useRef<{ momentId: string; origin: HTMLButtonElement } | null>(null);
+    const [comparedNotes, setComparedNotes] = useState<ReadonlySet<string> | null>(null);
+    const [chordEditor, setChordEditor] = useState<{
+        document: TabDocument; entries: readonly SuppliedTabChord[]; moment: TabMoment; position: number;
+        origin: HTMLButtonElement; existing?: SuppliedChordRow; choices?: TabScoreAnnotation['chordChoices'];
+    } | null>(null);
+    useLayoutEffect(() => {
+        const target = chordFocus.current;
+        if (chordEditor || !target) return;
+        chordFocus.current = null;
+        focusEvidenceElement(target.origin.isConnected ? target.origin : chordSlotButtons.current.get(target.momentId));
+    }, [chordEditor]);
     const chordRequestSerial = useRef(0);
     const [chordRequest, setChordRequest] = useState<{
         document: TabDocument; rows: ReturnType<typeof resolveSuppliedHarmony>;
@@ -253,7 +269,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         const original = edit && document.moments.find(moment => moment.id === edit.cell.momentId);
         const originalText = original?.mutes?.some(mute => mute.string === edit?.cell.string) ? 'x'
             : original?.notes.find(note => note.string === edit?.cell.string)?.fret.toString() ?? '';
-        return composing.current || notationDraft.current.composing || notationDraft.current.dirty
+        return !!chordEditor || composing.current || notationDraft.current.composing || notationDraft.current.dirty
             || Boolean(edit && edit.text !== originalText);
     };
     React.useImperativeHandle(projectGuard, () => () => timingBlocked() || !!choosingMelody);
@@ -262,11 +278,33 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         setTimingNotice('Finish or cancel this input first.');
         return false;
     };
-    const chooseMelodyOnScore = (origin: HTMLButtonElement, read: MelodyPicker['read']) => {
+    const openChordEditor = (moment: TabMoment, index: number, origin: HTMLButtonElement, existing?: SuppliedChordRow, choices?: TabScoreAnnotation['chordChoices']) => {
+        if (!harmony || choosingMelody || !guardTiming()) return;
+        if (draftRef.current) setDraft(null);
+        setPositionPopup(null); setMeterBar(null); setOpenAnnotation(null);
+        setEvidence(null); setEvidenceNotice(null); setTimingNotice(null);
+        setChordEditor({ document, entries: harmony.suppliedHarmony, moment, position: index + 1, origin, existing, choices });
+    };
+    const closeChordEditor = () => {
+        if (chordEditor) chordFocus.current = { momentId: chordEditor.moment.id, origin: chordEditor.origin };
+        setChordEditor(null);
+    };
+    const chooseMelodyOnScore = (origin: HTMLButtonElement, read: MelodyPicker['read'], currentIds: readonly string[]) => {
         if (!harmony || !guardTiming()) return;
         const cells = document.moments.slice(lower, upper + 1).flatMap((moment, index) => moment.rest ? [] : moment.notes
             .map(note => ({ momentId: moment.id, position: lower + index, noteId: note.id, string: note.string })));
         if (!cells.length) return;
+        const singleNotes = cells.filter(cell => document.moments[cell.position].notes.length === 1);
+        const currentIdsSet = new Set(currentIds);
+        // The panel can select several voices at one position. Seed only an unambiguous prior choice.
+        const picked = new Map<string, string>();
+        const ambiguous = new Set<string>();
+        for (const cell of cells) {
+            if (!currentIdsSet.has(cell.noteId)) continue;
+            if (picked.has(cell.momentId)) ambiguous.add(cell.momentId);
+            picked.set(cell.momentId, cell.noteId);
+        }
+        for (const momentId of ambiguous) picked.delete(momentId);
         const byCell = new Map(cells.map(cell => [cellKey(cell), cell]));
         if (draftRef.current) setDraft(null);
         cancelHold(); drag.current = null; skipHeaderClick.current = false;
@@ -274,7 +312,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         setEvidence(null); setEvidenceNotice(null); setTimingNotice(null); timingReturn.current = null;
         setMelodyPicker({
             document, chords: harmony.suppliedHarmony, origin, read, cells, byCell,
-            cursor: cells[0], picked: new Map(),
+            cursor: cells[0], picked, singleNotes,
         });
     };
     const cancelMelody = () => {
@@ -774,7 +812,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                     onClose={closeTiming} />
             </div>}
         </div>;
-    const renderSystems = (layer: ScoreHarmonyLayer | null) => systems.map((system, systemIndex) => {
+    const renderSystems = (layer: ScoreHarmonyLayer | null, panelDraftOpen: boolean) => systems.map((system, systemIndex) => {
             const slots = system.flatMap<{ moment: TabMoment | null; index: number; measure: number }>(measure => measure.moments.length ? measure.moments.map(item => ({ ...item, measure: measure.number })) : [{ moment: null, index: -1, measure: measure.number }]);
             const template = `44px repeat(${slots.length}, minmax(44px, 1fr))`;
             const sheetStyle = { minWidth: 44 + slots.length * 44 + (onInsertMoment ? 22 : 0), paddingRight: onInsertMoment ? 22 : 0, '--score-columns': template } as React.CSSProperties;
@@ -788,12 +826,17 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 const step = destination ? layer?.motions.get(destination.id)?.semitones : selectedSteps.get(index);
                 return step === undefined ? [] : [{ index, column, step }];
             }) : [];
-            const visibleChords = suppliedRows.flatMap(({ entry, chord, placement }) => {
+            const visibleChords = suppliedRows.flatMap(row => {
+                const { entry, chord, placement } = row;
                 if (!chord || placement?.kind !== 'positions' || placement.first > lastIndex || placement.last < firstIndex) return [];
                 const start = slots.findIndex(item => item.index >= placement.first && item.index <= placement.last);
                 const end = slots.findLastIndex(item => item.index >= placement.first && item.index <= placement.last);
-                return start < 0 ? [] : [{ id: entry.id, name: chord.name, start, end }];
+                return start < 0 ? [] : [{ id: entry.id, name: chord.name, start, end, row }];
             });
+            const chordByColumn = new Map<number, (typeof visibleChords)[number]>();
+            for (const chord of visibleChords) {
+                for (let column = chord.start; column <= chord.end; column++) chordByColumn.set(column, chord);
+            }
             const annotationRows = (placement: 'above' | 'below') => {
                 const placed: { annotation: TabScoreAnnotation; start: number; end: number; lane: number }[] = [];
                 const laneEnds: number[] = [];
@@ -823,6 +866,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                         }}
                         onClick={event => {
                             setEvidence(null); setEvidenceNotice(null); setTimingNotice(null);
+                            const slot = slots[start];
+                            if (harmony && onEdit && !panelDraftOpen && annotation.chordChoices?.length && annotation.startMomentId === annotation.endMomentId
+                                && slot.moment?.id === annotation.startMomentId && !chordByColumn.has(start)) {
+                                openChordEditor(slot.moment, slot.index, event.currentTarget, undefined, annotation.chordChoices);
+                                return;
+                            }
                             setOpenAnnotation(annotation === selectedAnnotation ? null : { annotation, document, systemIndex, origin: event.currentTarget });
                         }}>
                         <span>{annotation.source === 'candidate' ? annotation.label.replace(/\s*\?$/, '') : annotation.label}</span>{annotation.source === 'candidate' && <small aria-label="Candidate">?</small>}
@@ -843,23 +892,23 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                 Bar {measure.number} <span>{document.meter ? `${document.meter.numerator}/${document.meter.denominator}` : 'Meter +'}</span>
                             </button>)}
                         </div>}
-                        {visibleChords.length > 0 && <div className={harmonyStyles.scoreLabels} role="group" aria-label="Supplied chord labels"
-                            data-timing-controls onPointerDownCapture={event => {
-                                if (event.target instanceof Element && event.target.closest('button') && !guardTiming()) event.preventDefault();
-                            }}
-                            onKeyDownCapture={event => {
-                                if ((event.key === 'Enter' || event.key === ' ') && !guardTiming()) { event.preventDefault(); event.stopPropagation(); }
-                            }}>
-                            {visibleChords.map(chord => <button type="button" key={chord.id} className={`${harmonyStyles.scoreLabel} ${styles.suppliedLabel}`}
-                                disabled={!!choosingMelody}
-                                aria-label={`${chord.name}, supplied chord`} title={chord.name}
-                                style={{ gridColumn: `${chord.start + 2} / span ${chord.end - chord.start + 1}` }}
-                                onClick={event => {
-                                    if (!guardTiming()) return;
-                                    setEvidence(null); setEvidenceNotice(null); setOpenAnnotation(null);
-                                    setChordRequest({ document, rows: suppliedRows, id: chord.id,
-                                        request: ++chordRequestSerial.current, origin: event.currentTarget });
-                                }}>{chord.name}</button>)}
+                        {harmony && onEdit && <div className={harmonyStyles.scoreLabels} role="group" aria-label="Score chord names" {...readControls('annotation')}>
+                            <span className={styles.chordLaneTitle} aria-hidden="true">Chord</span>
+                            {slots.map(({ moment, index }, column) => {
+                                if (!moment) return null;
+                                const chord = chordByColumn.get(column);
+                                if (chord && chord.start !== column) return null;
+                                return <button key={moment.id} type="button"
+                                    ref={button => { if (button) chordSlotButtons.current.set(moment.id, button); else chordSlotButtons.current.delete(moment.id); }}
+                                    className={chord ? `${harmonyStyles.scoreLabel} ${styles.suppliedLabel}` : styles.emptyChord}
+                                    disabled={!!choosingMelody || panelDraftOpen} data-current={current?.momentId === moment.id}
+                                    aria-label={chord ? `${chord.name}, supplied chord` : `Name chord at position ${index + 1}`}
+                                    title={chord ? `Edit ${chord.name}` : 'Name chord'}
+                                    style={{ gridColumn: `${column + 2} / span ${chord ? chord.end - chord.start + 1 : 1}` }}
+                                    onClick={event => openChordEditor(moment, index, event.currentTarget, chord?.row)}>
+                                    {chord?.name ?? <span aria-hidden="true">+</span>}
+                                </button>;
+                            })}
                         </div>}
                         {annotationRows('above')}
                         <div className={styles.headers}>
@@ -957,7 +1006,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             return <div role="gridcell" aria-colindex={slotIndex + 2} aria-selected={isActive} className={styles.cell} key={key}
                                 data-active={isActive} data-selected={index >= lower && index <= upper} data-bar-start={startsBar}
                                 data-melody-picked={isMelodyNote || undefined} data-harmony-role={!!relationship || undefined}
-                                data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id))) || undefined}>
+                                data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id) || comparedNotes?.has(note.id))) || undefined}>
                                 <button ref={element => { if (element) buttons.current.set(key, element); else buttons.current.delete(key); }} type="button"
                                     className={styles.cellButton}
                                     aria-describedby={note && annotationNotes?.has(note.id) ? `${errorId}-annotation-detail` : undefined}
@@ -1058,7 +1107,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             </section>;
         });
     const layout = (chordTrigger?: React.ReactNode, chordBody?: React.ReactNode, selectionActions?: React.ReactNode,
-        suppliedLayer: ScoreHarmonyLayer | null = null, layerControl?: React.ReactNode) => {
+        suppliedLayer: ScoreHarmonyLayer | null = null, layerControl?: React.ReactNode, panelDraftOpen = false) => {
         const layer = choosingMelody ? null : suppliedLayer;
         const tools = <React.Fragment key="tools">
             <div className={timingStyles.readingTools} role="group" aria-label="TAB analysis tools" inert={!!choosingMelody}>
@@ -1070,6 +1119,14 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             {choosingMelody && <div className={timingStyles.melodyTools} role="group" aria-label="Melody selection">
                 <span>One note per position</span>
                 <span role="status">{choosingMelody.picked.size} selected</span>
+                {choosingMelody.singleNotes.length > 0 && <button type="button" className={timingStyles.action}
+                    disabled={choosingMelody.singleNotes.every(cell => choosingMelody.picked.has(cell.momentId))}
+                    onClick={() => setMelodyPicker(picker => {
+                        if (!picker) return picker;
+                        const picked = new Map(picker.picked);
+                        for (const cell of picker.singleNotes) picked.set(cell.momentId, cell.noteId);
+                        return { ...picker, picked };
+                    })}>Select single notes</button>}
                 <button type="button" className={timingStyles.action} aria-label="Cancel melody selection" onClick={cancelMelody}>Cancel</button>
                 <button type="button" className={timingStyles.action} disabled={!choosingMelody.picked.size} onClick={submitMelody}>Read melody</button>
             </div>}
@@ -1091,7 +1148,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 {layer && Array.from(layer.notes.values()).some(note => note.degree === null) &&
                     <span><span aria-hidden="true">○ </span>Outside formula</span>}
             </div>}
-            <ScoreSystems renderSystems={renderSystems} layer={layer} tools={tools} scoreFirst={scoreFirst} />
+            <ScoreSystems renderSystems={renderSystems} layer={layer} tools={tools} scoreFirst={scoreFirst} panelDraftOpen={panelDraftOpen} />
             {scoreFooter}
             <div inert={!!choosingMelody}>
                 {chordBody && <div {...readControls('harmony')}>{chordBody}</div>}
@@ -1130,6 +1187,28 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 onSetKeyReference={frame => onEdit({ type: 'set-frame', frame })}
                 onRevealEvidence={(target, origin) => revealEvidence('harmony', target, origin)} />
             : layout()}
+        {chordEditor && harmony && onEdit && <ScoreChordEditor moment={chordEditor.moment} position={chordEditor.position}
+            range={chordEditor.existing?.placement?.kind === 'positions' && chordEditor.existing.placement.first !== chordEditor.existing.placement.last
+                ? `Positions ${chordEditor.existing.placement.first + 1}–${chordEditor.existing.placement.last + 1}` : undefined}
+            choices={chordEditor.choices} existing={chordEditor.existing?.entry.chord} origin={chordEditor.origin} frame={readingReferences?.frame ?? null}
+            stale={chordEditor.document !== document || chordEditor.entries !== harmony.suppliedHarmony}
+            onHighlight={setComparedNotes} onClose={closeChordEditor}
+            onRead={chordEditor.existing ? () => {
+                setChordRequest({ document, rows: suppliedRows, id: chordEditor.existing!.entry.id,
+                    request: ++chordRequestSerial.current, origin: chordEditor.origin });
+                setChordEditor(null);
+            } : undefined}
+            onSave={chord => {
+                if (chordEditor.document !== document || chordEditor.entries !== harmony.suppliedHarmony) return 'Score changed. Reopen this position.';
+                const existing = chordEditor.existing?.entry;
+                const binding = existing?.binding ?? { kind: 'positions', firstId: chordEditor.moment.id, lastId: chordEditor.moment.id };
+                const result = prepareSuppliedChord(document, harmony.scoreId, harmony.originsRevision, harmony.suppliedHarmony,
+                    { id: existing?.id ?? '', scoreId: harmony.scoreId, chord, binding });
+                if ('error' in result) return result.error === 'overlap' ? 'A chord already covers this position.' : 'Check this chord and position.';
+                closeChordEditor();
+                onEdit({ type: 'save-supplied-chord', entry: result.entry, document });
+                return null;
+            }} />}
         {error && <p className={styles.error} id={errorId} role="alert">{error}</p>}
     </div>;
 }

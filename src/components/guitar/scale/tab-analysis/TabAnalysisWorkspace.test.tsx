@@ -34,6 +34,23 @@ function textFile(name: string, text: () => Promise<string>) {
 const chooseFile = (file: File) => fireEvent.change(screen.getByLabelText('Open a text tab file'), { target: { files: [file] } });
 
 describe('score-first explicit analysis workflow', () => {
+    it('keeps a pending fret when a user tries to replace the score with a TAB import', async () => {
+        const user = userEvent.setup();
+        render(<Harness />);
+        await user.click(screen.getByRole('button', { name: 'Import TAB…' }));
+        fireEvent.change(editor(), { target: { value: source } });
+        await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
+        const fret = screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' });
+        await user.type(fret, '5');
+        await user.click(screen.getByRole('button', { name: 'Import tab' }));
+        expect(screen.getByRole('alert').textContent).toMatch(/before replacing the TAB/);
+        expect(document.activeElement).toBe(fret);
+        expect((fret as HTMLInputElement).value).toBe('5');
+        await user.keyboard('{Escape}');
+        await user.click(screen.getByRole('button', { name: 'Import tab' }));
+        expect(screen.getByRole('button', { name: 'String 1, onset 2, fret 1' })).toBeTruthy();
+    });
+
     it('keeps the original first grid before analysis controls while authoring and puts later systems after them', async () => {
         const user = userEvent.setup(); render(<Harness />);
         const grid = screen.getByRole('grid');

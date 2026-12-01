@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { CHORD_REGISTRY_LIST } from '@/domain/chord/registry';
 import { resolveChord } from '@/domain/harmony/roman';
 import type { ChordRef, TonalFrame } from '@/domain/harmony/types';
@@ -90,9 +91,9 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     onEdit: (action: TabAnalysisAction) => void;
     onRevealEvidence?: (target: TabEvidenceTarget, origin: HTMLElement) => void;
     requestedChord?: { id: string; request: number; origin?: HTMLButtonElement };
-    renderLayout?: (trigger: ReactNode, body: ReactNode, selectionActions: ReactNode, layer: ScoreHarmonyLayer | null, layerControl: ReactNode) => ReactNode;
+    renderLayout?: (trigger: ReactNode, body: ReactNode, selectionActions: ReactNode, layer: ScoreHarmonyLayer | null, layerControl: ReactNode, panelDraftOpen: boolean) => ReactNode;
     onSetKeyReference?: (frame: TonalFrame) => void;
-    onChooseMelody?: (origin: HTMLButtonElement, read: (ids: string[]) => void) => void;
+    onChooseMelody?: (origin: HTMLButtonElement, read: (ids: string[]) => void, currentIds: readonly string[]) => void;
 }) {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<Mode>(initialReading?.mode ?? 'positions');
@@ -356,7 +357,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             && <button type="button" className={shared.action} aria-disabled={!!draft}
                 onClick={event => {
                     const origin = event.currentTarget;
-                    if (!draft) onChooseMelody(origin, ids => readSelectedMelody(ids, origin));
+                    if (!draft) onChooseMelody(origin, ids => readSelectedMelody(ids, origin), currentMelody.ids);
                 }}>Choose melody notes</button>}
     </div>;
     const body = <>
@@ -440,7 +441,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             </ul>}
             {!draft && <PageControls page={currentListPage} count={listPages} name="Chord pages" onChange={setListPage} />}
             {chosen && !draft && <div className={styles.detail}>
-                <h3 ref={detailHeading} tabIndex={-1} className={styles.analysisTitle}>{chosen.chord?.name ?? chosen.entry.chord.root} · Chord detail</h3>
+                <h3 ref={detailHeading} tabIndex={-1} className={styles.analysisTitle}>{chosen.chord?.name ?? chosen.entry.chord.root}</h3>
                 <div className={styles.actions}>
                     {onRevealEvidence && (chosen.placement?.kind === 'positions' || detailNotes.length > 0) && <button type="button" className={shared.action} data-evidence-action="true"
                         aria-label={`Show on tab: ${chosen.chord?.name ?? chosen.entry.chord.root}`}
@@ -450,14 +451,15 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                             setDegreesVisible(true);
                             setLayerSubject('chord');
                             onRevealEvidence({ noteIds: [detailNotes[0].noteId] }, event.currentTarget);
-                        }}>Show degrees on tab</button>}
-                    <button type="button" className={shared.action} onClick={() => edit(chosen)}>Edit chord</button>
-                    <button type="button" className={shared.action}
+                        }} aria-label="Show degrees on tab" title="Show degrees on tab">Degrees</button>}
+                    <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Edit chord and placement" title="Edit placement"
+                        onClick={() => edit(chosen)}><Pencil size={16} aria-hidden="true" /></button>
+                    <button type="button" className={`${shared.action} ${styles.iconAction}`} aria-label="Remove chord" title="Remove"
                         onClick={() => {
                             onEdit({ type: 'remove-supplied-chord', id: chosen.entry.id, scoreId: harmony.scoreId });
                             setChosenId(null);
                             add.current?.focus({ preventScroll: true });
-                        }}>Remove chord</button>
+                        }}><Trash2 size={16} aria-hidden="true" /></button>
                 </div>
                 {!chosen.placement && <p>Review this chord’s placement before using it.</p>}
                 {details?.roman && references?.frame && <p>{details.roman} in {references.frame.tonic} {references.frame.mode}</p>}
@@ -518,5 +520,5 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             </section>}
         </section>}
     </>;
-    return renderLayout ? renderLayout(trigger, body, selectionActions, layer, layerControl) : <div className={styles.progression}>{trigger}{body}</div>;
+    return renderLayout ? renderLayout(trigger, body, selectionActions, layer, layerControl, !!draft) : <div className={styles.progression}>{trigger}{body}</div>;
 }

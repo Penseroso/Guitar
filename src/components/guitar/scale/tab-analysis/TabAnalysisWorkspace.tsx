@@ -95,8 +95,7 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
 
     useEffect(() => () => { readRevision.current += 1; }, []);
     const cancelRead = () => { readRevision.current += 1; setReadingFile(false); setFileError(null); };
-    const canUseProject = () => {
-        const message = 'Finish or cancel the current input before opening or saving a project.';
+    const canUseProject = (message = 'Finish or cancel the current input before opening or saving a project.') => {
         if (!composing.current && !projectGuard.current?.() && !workspace.current?.querySelector('[data-project-draft]')) {
             if (fileError === message) setFileError(null);
             return true;
@@ -105,6 +104,8 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         return false;
     };
     const guardPointer = (event: React.PointerEvent | React.MouseEvent) => { if (!canUseProject()) event.preventDefault(); };
+    const canReplaceScore = () => canUseProject('Finish or cancel the current input before replacing the TAB.');
+    const guardImportPointer = (event: React.PointerEvent) => { if (!canReplaceScore()) event.preventDefault(); };
     const downloadProject = async () => {
         if (!canUseProject()) return;
         setFileError(null);
@@ -147,12 +148,14 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         }
     };
     const importTab = () => {
+        if (!canReplaceScore()) return;
         cancelRead();
         const result = parseAsciiTab(state.source, { tuningMidi: tuning.midi, capo: state.capo });
         dispatch({ type: 'parsed', result });
         if (result.ok) requestAnimationFrame(() => scoreHeading.current?.focus({ preventScroll: true }));
     };
     const example = () => {
+        if (!canReplaceScore()) return;
         cancelRead();
         const source = MIXED_EXAMPLE.split('\n').map((line, index) => `${getKeyName(tuning.midi[index] % 12)}${line.slice(1)}`).join('\n');
         const result = parseAsciiTab(source, { tuningMidi: tuning.midi, capo: state.capo });
@@ -186,16 +189,16 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         {state.editorOpen && <div className={styles.inputArea}>
             <div className={styles.actions}>
                 <button type="button" className={styles.textAction} onClick={() => fileInput.current?.click()}>Import TAB file</button>
-                <button className={styles.textAction} type="button" onClick={example}>Try an example</button>
+                <button className={styles.textAction} type="button" data-timing-controls onPointerDown={guardImportPointer} onClick={example}>Try an example</button>
             </div>
             <label className={styles.inputLabel} htmlFor="tab-source">Paste TAB</label>
             <textarea ref={sourceInput} id="tab-source" className={styles.sourceInput} value={state.source} spellCheck={false} autoCapitalize="off" autoCorrect="off"
-                aria-describedby="tab-input-hint" placeholder={'e|----------------|\nB|----------------|\nG|----------------|\nD|----------------|\nA|----------------|\nE|----------------|'}
+                aria-describedby="tab-input-hint" placeholder={'      G7\ne|1---1|\nB|x---0|\nG|x---0|\nD|x---0|\nA|x---2|\nE|x---3|'}
                 onChange={event => { cancelRead(); dispatch({ type: 'edit-source', source: event.target.value }); }} />
             <div className={styles.inputFooter}>
                 <p id="tab-input-hint" className={styles.meta}>Six aligned lines, frets 0–36. h/p, slides, ~ and numeric bends (5b7r5) are retained. Spacing does not encode rhythm.</p>
                 <div className={styles.actions}>
-                    <button className={styles.primary} type="button" disabled={!state.source.trim() || readingFile} onClick={importTab}>Import tab</button>
+                    <button className={styles.primary} type="button" data-timing-controls disabled={!state.source.trim() || readingFile} onPointerDown={guardImportPointer} onClick={importTab}>Import tab</button>
                 </div>
             </div>
         </div>}

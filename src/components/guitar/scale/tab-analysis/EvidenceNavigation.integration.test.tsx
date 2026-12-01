@@ -87,6 +87,59 @@ function choosePicker(label: string, value: string) {
 }
 
 describe('reading evidence navigation through the canonical TAB workspace', () => {
+    it('adopts an exact match at its original position with one undo, independently of the cursor', async () => {
+        const user = userEvent.setup();
+        let score = createEmptyTabDocument(3);
+        const position = score.moments[0].id;
+        [1, 0, 0, 0, 2, 3].forEach((fret, string) => { score = setTabFret(score, position, string, fret, `note-${string}`); });
+        render(<Harness initial={score} withHarmony={false}/>);
+        const before = state();
+        await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+        await user.click(screen.getByRole('button', { name: 'G7, chord annotation' }));
+        expect(screen.getByRole('dialog', { name: 'Chord at position 1' })).toBeTruthy();
+        expect(state().suppliedHarmony).toEqual([]);
+        await user.click(screen.getByRole('button', { name: 'Use G7 at position 1' }));
+        expect(state().suppliedHarmony).toMatchObject([{ chord: { root: 'G', chordId: 'dominant-7' },
+            binding: { firstId: position, lastId: position } }]);
+        expect(state().selection).toEqual(before.selection);
+        expect(state().activeCell).toEqual(before.activeCell);
+        expect(state().document).toEqual(before.document);
+        await user.click(screen.getByRole('button', { name: 'Undo fixture' }));
+        expect(state().suppliedHarmony).toEqual([]);
+        await user.click(screen.getByRole('button', { name: 'Redo fixture' }));
+        expect(screen.getByRole('button', { name: 'G7, supplied chord' })).toBeTruthy();
+    });
+
+    it('names and renames over the frets, previews an outside note and never applies IME or canceled text', async () => {
+        const user = userEvent.setup();
+        let score = createEmptyTabDocument(2);
+        const position = score.moments[1].id;
+        [1, 0, 0, 0, 2, 3].forEach((fret, string) => { score = setTabFret(score, position, string, fret, `note-${string}`); });
+        render(<Harness initial={score} withHarmony={false}/>);
+        const before = state();
+        await user.click(screen.getByRole('button', { name: 'Name chord at position 2' }));
+        const field = screen.getByRole('textbox', { name: 'Chord name' });
+        await user.type(field, 'g');
+        expect(screen.getByRole('dialog').textContent).toContain('F · ♭7');
+        expect(evidenceCells()).toEqual([cell(2, 1).closest('[role="gridcell"]')]);
+        fireEvent.compositionStart(field);
+        fireEvent.keyDown(field, { key: 'Enter' }); fireEvent.keyDown(field, { key: 'Escape' });
+        expect(screen.getByRole('dialog')).toBeTruthy(); expect(state()).toEqual(before);
+        fireEvent.compositionEnd(field);
+        await user.keyboard('{Enter}');
+        const suppliedId = state().suppliedHarmony[0].id;
+        await user.click(screen.getByRole('button', { name: 'G, supplied chord' }));
+        await user.clear(screen.getByRole('textbox', { name: 'Chord name' }));
+        await user.keyboard('g7{Escape}');
+        expect(state().suppliedHarmony[0].chord.chordId).toBe('major');
+        await user.click(screen.getByRole('button', { name: 'G, supplied chord' }));
+        await user.clear(screen.getByRole('textbox', { name: 'Chord name' })); await user.keyboard('g7{Enter}');
+        expect(state().suppliedHarmony).toMatchObject([{ id: suppliedId, chord: { root: 'G', chordId: 'dominant-7' } }]);
+        expect(evidenceCells()).toEqual([]);
+        const afterRename = state();
+        await user.click(screen.getByRole('button', { name: 'G7, supplied chord' })); await user.keyboard('{Enter}');
+        expect(state()).toEqual(afterRename);
+    });
     it('places chord roles on the original frets only, including separate strings with the same pitch', async () => {
         const user = userEvent.setup();
         let score = repeatedPitchFixture();
@@ -95,6 +148,7 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
         score = setTabFret(score, first, 0, 2, 'outside-F-sharp');
         render(<Harness initial={score}/>);
         await user.click(screen.getByRole('button', { name: 'G7, supplied chord' }));
+        await user.click(screen.getByRole('button', { name: 'Chord reading' }));
         const before = state();
         expect(cell(1, 2).getAttribute('aria-label')).not.toContain('G7');
         await user.click(screen.getByRole('button', { name: 'Show degrees on tab' }));
@@ -121,12 +175,15 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
         render(<Harness initial={score} suppliedChords={chords}/>);
         const labels = screen.getAllByRole('button', { name: /, supplied chord$/ });
         await user.click(labels[0]);
+        await user.click(screen.getByRole('button', { name: 'Chord reading' }));
         await user.click(screen.getByRole('button', { name: 'Show degrees on tab' }));
         expect(cell(1, 3).getAttribute('aria-label')).toMatch(/E♭4.*♭3/);
         await user.click(labels[1]);
+        await user.click(screen.getByRole('button', { name: 'Chord reading' }));
         expect(cell(2, 3).getAttribute('aria-label')).toMatch(/B♭3.*♭7/);
         expect(cell(1, 3).getAttribute('aria-label')).not.toContain('♭3');
         await user.click(labels[2]);
+        await user.click(screen.getByRole('button', { name: 'Chord reading' }));
         expect(cell(3, 3).getAttribute('aria-label')).toMatch(/B3.*7/);
     });
 
@@ -186,8 +243,9 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
     it('opens the corresponding supplied chord detail from its score label without writing selection/history', async () => {
         const user = userEvent.setup(); render(<Harness/>); const before = state();
         await user.click(screen.getByRole('button', { name: 'G7, supplied chord' }));
+        await user.click(screen.getByRole('button', { name: 'Chord reading' }));
         const panel = screen.getByRole('region', { name: 'Supplied chord progression' });
-        expect(within(panel).getByRole('button', { name: 'Edit chord' })).toBeTruthy();
+        expect(within(panel).getByRole('button', { name: 'Edit chord and placement' })).toBeTruthy();
         expect(within(panel).getByRole('list', { name: 'Notes against supplied chord' }).textContent).toContain('B3');
         expect(state()).toEqual(before);
     });
@@ -495,6 +553,35 @@ describe('P5.3 score entry', () => {
         expect(screen.getByRole('list', { name: 'Selected melody notes' }).textContent).toContain('B3 · Position 1 · String 3');
         await user.click(cell(1, 2));
         expect(screen.getByRole('textbox', { name: 'Fret for string 2, onset 1' })).toBeTruthy();
+    });
+
+    it('selects only the single-note positions in the range and keeps explicit voice choices removable', async () => {
+        const user = userEvent.setup();
+        const initial = repeatedPitchFixture();
+        render(<Harness initial={setTabFret(initial, initial.moments[0].id, 2, 4, 'same-B-other-string')}/>);
+        const before = state();
+        const origin = screen.getByRole('button', { name: 'Choose melody notes' });
+        await user.click(origin);
+        await user.click(screen.getByRole('button', { name: 'Select single notes' }));
+        expect(cell(1, 2).getAttribute('aria-pressed')).toBe('false');
+        expect(cell(1, 3).getAttribute('aria-pressed')).toBe('false');
+        expect(cell(2, 2).getAttribute('aria-pressed')).toBe('true');
+        await user.click(cell(1, 3));
+        await user.click(cell(2, 2));
+        await user.click(screen.getByRole('button', { name: 'Select single notes' }));
+        expect(cell(1, 3).getAttribute('aria-pressed')).toBe('true');
+        await user.click(screen.getByRole('button', { name: 'Read melody' }));
+        const melody = screen.getByRole('list', { name: 'Selected melody notes' });
+        expect(melody.querySelectorAll('li')).toHaveLength(2);
+        expect(melody.textContent).toContain('Position 1 · String 3');
+        expect(melody.textContent).toContain('Position 2 · String 2');
+        await user.click(origin);
+        expect(cell(1, 3).getAttribute('aria-pressed')).toBe('true');
+        expect(cell(2, 2).getAttribute('aria-pressed')).toBe('true');
+        await user.click(cell(2, 2));
+        await user.click(screen.getByRole('button', { name: 'Read melody' }));
+        expect(screen.getByRole('list', { name: 'Selected melody notes' }).querySelectorAll('li')).toHaveLength(1);
+        expect(state()).toEqual(before);
     });
 
     it('leaves the grid intact while an unapplied fret blocks score shortcuts', async () => {

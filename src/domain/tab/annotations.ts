@@ -17,6 +17,7 @@ export interface TabScoreAnnotation {
     label: string;
     detail: string;
     evidenceNoteIds?: readonly string[];
+    chordChoices?: readonly TabChordCandidate[];
     melodicSteps?: readonly TabMelodicStep[];
     source: 'observed' | 'candidate' | 'reference';
     placement: 'above' | 'below';
@@ -39,7 +40,7 @@ export function buildTabScoreAnnotations(
     const momentsByIndex = new Map(analysis.moments.map(moment => [moment.index, moment]));
     const add = (kind: TabScoreAnnotation['kind'], start: number, end: number, label: string,
         detail: string, source: TabScoreAnnotation['source'], placement: TabScoreAnnotation['placement'],
-        evidence: Pick<TabScoreAnnotation, 'evidenceNoteIds' | 'melodicSteps'> = {}) => {
+        evidence: Pick<TabScoreAnnotation, 'evidenceNoteIds' | 'melodicSteps' | 'chordChoices'> = {}) => {
         const first = momentsByIndex.get(start), last = momentsByIndex.get(end);
         if (!first || !last) return;
         annotations.push({ id: `${kind}:${first.id}:${last.id}:${label}`, kind, start, end,
@@ -53,10 +54,11 @@ export function buildTabScoreAnnotations(
     const pitchCollection = (notes: TabAnalyzedNote[]) =>
         [...new Set(notes.map(note => formatAccidentals(note.name.replace(/-?\d+$/, ''))))].join(' · ');
     const contextualCandidate = createTabCandidateFormatter(context.frame);
+    const writableCandidate = createTabCandidateFormatter(context.frame, 'chord-label');
 
     for (const moment of analysis.moments) {
         if (moment.kind !== 'chord' || !moment.candidates.length) continue;
-        const exact = moment.candidates.filter(candidate => candidate.match === 'exact').map(contextualCandidate);
+        const exact = moment.candidates.filter(candidate => candidate.match === 'exact').map(writableCandidate);
         if (!exact.length) {
             add('chord', moment.index, moment.index, 'Chord candidate',
                 `No complete chord formula matches these simultaneous notes. Registry alternatives: ${candidateDetail(moment.candidates.map(contextualCandidate))}.`, 'candidate', 'above');
@@ -64,7 +66,7 @@ export function buildTabScoreAnnotations(
         }
         const source = exact.length === 1 ? 'observed' : 'candidate';
         add('chord', moment.index, moment.index, namesLabel(exact.map(candidate => candidate.name)),
-            `${exact.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(exact)}. The ensemble bass and harmonic function are unknown.`, source, 'above');
+            `${exact.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(exact)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: exact });
         // Avoid presenting a partial set of Roman alternatives as a resolved reading.
         if (exact.every(candidate => candidate.roman !== null)) {
             const romans = [...new Set(exact.map(candidate => candidate.roman!))];

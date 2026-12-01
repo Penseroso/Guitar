@@ -31,7 +31,7 @@ const majorCases = [
 describe('one contextual chord spelling across TAB interpretations', () => {
     it('keeps an adoptable chord name when a frame spelling would require a triple accidental', () => {
         const candidate = buildTabChordCandidates([5, 9, 0, 3, 8]).find(item => item.key === '5:hendrix-7-sharp-9')!;
-        const format = createTabCandidateFormatter({ tonic: 'F#', mode: 'major', lens: 'jazz-pop' });
+        const format = createTabCandidateFormatter({ tonic: 'F#', mode: 'major', lens: 'jazz-pop' }, 'chord-label');
         expect(format(candidate)).toMatchObject({ name: 'F7♯9', chord: candidate.chord, roman: null });
         expect(parseTabChordSymbol(format(candidate).name)).toEqual(candidate.chord);
     });

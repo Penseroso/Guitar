@@ -1,10 +1,11 @@
 import { frameChords, resolveChord, romanLabel } from '@/domain/harmony/roman';
 import type { TonalFrame } from '@/domain/harmony/types';
-import { parseNoteName } from '@/domain/shared/spelling';
+import { getChordTypeSuffix } from '@/domain/chord/helpers';
+import { formatAccidentals, parseNoteName } from '@/domain/shared/spelling';
 import type { TabChordCandidate } from './analysis';
 
 /** Presentation adapter only: shared frame spelling supplies roots; candidates stay unchanged. */
-export function createTabCandidateFormatter(frame: TonalFrame | null) {
+export function createTabCandidateFormatter(frame: TonalFrame | null, use: 'reading' | 'chord-label' = 'reading') {
     const roots = new Map<number, string>();
     if (frame) {
         try {
@@ -21,8 +22,10 @@ export function createTabCandidateFormatter(frame: TonalFrame | null) {
         // Chromatic roots retain the existing neutral spelling and abstention policy.
         if (!frame || !root) return { ...candidate, roman: null };
         const chord = { ...candidate.chord, root };
-        let name = candidate.name;
-        if (root !== candidate.chord.root) {
+        let name = formatAccidentals(root + getChordTypeSuffix(chord.chordId));
+        // A written analysis can still report #9 when the spelled note is unavailable.
+        // Only a label about to be saved must satisfy the supplied-chord spelling limits.
+        if (use === 'chord-label' && root !== candidate.chord.root) {
             if (!respelledNames.has(candidate.key)) {
                 // A supported frame root can give this particular formula a triple accidental.
                 try { respelledNames.set(candidate.key, resolveChord(chord).name); }
