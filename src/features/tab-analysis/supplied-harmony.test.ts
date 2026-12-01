@@ -76,8 +76,8 @@ describe('supplied TAB harmony', () => {
         const written = observeTabAcrossBarsWrittenTime(current, 1, { model: 'regular-bar-origins' });
         const [left, right] = rows(state).map(row => describeSuppliedChord(current, row, noReferences, written)!);
         expect(left.timing).toBe('partial');
-        expect(left.notes).toMatchObject([{ noteId: note.id, chordDegree: '3', written: { overlap: { start: parseChordBoundary('1/3'), end: parseChordBoundary('2/3') } } }]);
-        expect(right.notes).toMatchObject([{ noteId: note.id, chordDegree: '5', written: { overlap: { start: parseChordBoundary('2/3'), end: parseChordBoundary('5/3') } } }]);
+        expect(left.notes).toMatchObject([{ noteId: note.id, chordDegree: '3', written: { relation: 'starts-within', overlap: { start: parseChordBoundary('1/3'), end: parseChordBoundary('2/3') } } }]);
+        expect(right.notes).toMatchObject([{ noteId: note.id, chordDegree: '5', written: { relation: 'carry-in', overlap: { start: parseChordBoundary('2/3'), end: parseChordBoundary('5/3') } } }]);
         expect(left.notes[0].written?.interval).toBe(right.notes[0].written?.interval);
         const meter = reduceTabAnalysis(state, { type: 'set-meter', meter: { numerator: 3, denominator: 4 } });
         expect(rows(meter).every(row => !row.placement)).toBe(true);
@@ -105,6 +105,6 @@ describe('supplied TAB harmony', () => {
         });
         const written = observeTabAcrossBarsWrittenTime(timed.document, 1, { model: 'regular-bar-origins' });
         expect(describeSuppliedChord(timed.document, rows(timedChord)[0], noReferences, written)?.notes)
-            .toMatchObject([{ position: 2 }]);
+            .toMatchObject([{ position: 2, written: { relation: 'starts-within' } }]);
     });
 });

@@ -947,9 +947,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             const valueLabel = note ? `fret ${note.fret}` : mute ? 'muted x' : tiedNote ? `tied fret ${tiedNote.fret}` : moment.rest ? 'rest' : 'empty';
                             const relationship = note && layer?.notes.get(note.id);
                             const degree = relationship?.degree ? formatAccidentals(relationship.degree) : null;
+                            const carryIn = relationship?.writtenRelation === 'carry-in';
+                            const writtenLabel = carryIn ? 'started before this chord'
+                                : relationship?.writtenRelation === 'starts-within' ? 'starts within this chord' : null;
                             const roleLabel = relationship && `${relationship.name}, ${degree ? `${relationship.chordName} degree ${degree}` : `outside ${relationship.chordName} formula`}`;
                             const movement = !annotationSteps && note ? layer?.motions.get(note.id) : undefined;
-                            const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, detail, roleLabel,
+                            const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, detail, roleLabel, writtenLabel,
                                 movement && describeMovement(movement.semitones)].filter(Boolean).join('; ');
                             return <div role="gridcell" aria-colindex={slotIndex + 2} aria-selected={isActive} className={styles.cell} key={key}
                                 data-active={isActive} data-selected={index >= lower && index <= upper} data-bar-start={startsBar}
@@ -984,7 +987,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                             : tiedNote ? <span className={`${styles.fret} ${styles.sustain}`} aria-hidden="true">⌒{tiedNote.fret}</span>
                                                 : moment.rest && string === 0 ? <span className={`${styles.fret} ${styles.rest}`} aria-hidden="true">R</span>
                                                     : <span className={styles.empty} aria-hidden="true">·</span>}
-                                    {relationship && <span aria-hidden="true" className={styles.chordDegree}>{degree ?? '○'}</span>}
+                                    {relationship && <span aria-hidden="true" className={styles.chordDegree}>{carryIn && '↳'}{degree ?? '○'}</span>}
                                 </button>
                                 {isEditing && <input ref={input} type="text" inputMode="numeric" autoComplete="off" spellCheck={false}
                                     className={styles.editor} value={draft.text} data-empty={draft.text === ''} aria-label={`Fret for string ${string + 1}, onset ${index + 1}`}
@@ -1080,7 +1083,11 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         return <>
             {layerControl && !choosingMelody && <div className={styles.layerTools} role="group" aria-label="Score harmony layer" {...readControls('harmony')}>
                 {layerControl}
-                {layer && <span>{layer.label}</span>}
+                {layer && <span>{layer.accessibleLabel
+                    ? <><span aria-hidden="true">{layer.label}</span><span className="sr-only">{layer.accessibleLabel}</span></>
+                    : layer.label}</span>}
+                {layer && Array.from(layer.notes.values()).some(note => note.writtenRelation === 'carry-in') &&
+                    <span><span className={styles.carrySign} aria-hidden="true">↳</span> Started before this chord</span>}
                 {layer && Array.from(layer.notes.values()).some(note => note.degree === null) &&
                     <span><span aria-hidden="true">○ </span>Outside formula</span>}
             </div>}

@@ -192,6 +192,58 @@ describe('reading evidence navigation through the canonical TAB workspace', () =
         expect(state()).toEqual(before);
     });
 
+    it('distinguishes a written carry-in from a new onset on the original frets and preserves editing state', async () => {
+        const user = userEvent.setup();
+        let score = setTabMeter(createEmptyTabDocument(2, 2), { numerator: 4, denominator: 4 });
+        const [barOne, barTwo] = score.moments;
+        score = setTabBeatOffset(score, barOne.id, f(0));
+        score = setTabBeatOffset(score, barTwo.id, f(0));
+        score = setTabFret(score, barOne.id, 0, 0, 'crossing-E');
+        score = setTabDuration(score, barOne.id, 0, f(6));
+        score = setTabFret(score, barOne.id, 1, 0, 'ends-at-boundary');
+        score = setTabDuration(score, barOne.id, 1, f(4));
+        score = setTabFret(score, barTwo.id, 2, 9, 'another-E-without-length');
+        score = setTabFret(score, barTwo.id, 3, 7, 'new-A');
+        score = setTabDuration(score, barTwo.id, 3, f(1));
+        const time = (start: string, end: string) => ({
+            kind: 'written-time' as const, originsRevision: 0,
+            start: { numerator: start, denominator: '1' }, end: { numerator: end, denominator: '1' },
+        });
+        const entries: SuppliedTabChord[] = [
+            { id: 'c', scoreId: 0, chord: { root: 'C', chordId: 'major' }, binding: time('0', '4') },
+            { id: 'am', scoreId: 0, chord: { root: 'A', chordId: 'minor' }, binding: time('4', '6') },
+        ];
+        render(<Harness initial={score} suppliedChords={entries}/>);
+        await user.click(screen.getByRole('button', { name: /^Read with my chords/ }));
+        await user.click(screen.getByRole('button', { name: 'By written time' }));
+        const list = within(screen.getByRole('list', { name: 'Supplied chords' }));
+        await user.click(list.getByRole('button', { name: /^C / }));
+        await user.click(screen.getByRole('button', { name: 'Show degrees on tab' }));
+        expect(cell(1, 1).getAttribute('aria-label')).toMatch(/C degree 3.*starts within this chord/);
+        expect(screen.queryByText('Started before this chord')).toBeNull();
+        await user.click(list.getByRole('button', { name: /^Am / }));
+        const before = state();
+        const show = screen.getByRole('button', { name: 'Show degrees on tab' });
+        await user.click(show);
+        expect(document.activeElement).toBe(cell(1, 1));
+        expect(cell(1, 1).textContent).toContain('↳5');
+        expect(cell(1, 1).getAttribute('aria-label')).toMatch(/Am degree 5.*started before this chord/);
+        expect(cell(2, 4).getAttribute('aria-label')).toMatch(/Am degree 1.*starts within this chord/);
+        expect(cell(1, 2).getAttribute('aria-label')).not.toContain('Am');
+        expect(cell(2, 3).getAttribute('aria-label')).not.toContain('Am');
+        expect(screen.getByText('Started before this chord')).toBeTruthy();
+        expect(screen.queryByRole('group', { name: 'Melodic intervals in semitones' })).toBeNull();
+        expect(state()).toEqual(before);
+        await user.keyboard('{Escape}');
+        expect(document.activeElement).toBe(show);
+        await user.click(screen.getByRole('button', { name: 'Close supplied chord reading' }));
+        const toggle = screen.getByRole('button', { name: 'Chord degrees' });
+        await user.click(toggle);
+        expect(cell(1, 1).textContent).not.toContain('↳');
+        await user.click(toggle);
+        expect(cell(1, 1).textContent).toContain('↳5');
+    });
+
     it('reveals carry-in by its owning ID and keeps the observed bar and time cursor unchanged', async () => {
         const user = userEvent.setup(); render(<Harness initial={carryInFixture()} withHarmony={false}/>);
         await user.click(screen.getByRole('button', { name: 'View written time' }));

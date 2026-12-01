@@ -10,7 +10,7 @@ import { compareExactTimes } from '@/domain/tab/exact-time';
 import { observeTabAcrossBarsWrittenTime } from '@/domain/tab/written-time-across-bars';
 import {
     describeSuppliedChord, parseChordBoundary, prepareSuppliedChord, selectedChordPositions,
-    type PositionChordBinding, type SaveChordError, type SuppliedChordRow, type SuppliedTabChord,
+    type PositionChordBinding, type SaveChordError, type SuppliedChordRow, type SuppliedTabChord, type WrittenChordBinding,
 } from '@/domain/tab/supplied-harmony';
 import type { TabDocument, TabSelection } from '@/domain/tab/types';
 import { SwipePicker } from '../../harmony/SwipePicker';
@@ -20,7 +20,7 @@ import type { TabAnalysisAction } from '@/features/tab-analysis/state';
 import { PageControls } from './PageControls';
 import { SuppliedHarmonyAnalysis } from './SuppliedHarmonyAnalysis';
 import { resolveTabEvidence, type TabEvidenceTarget } from './tab-evidence';
-import type { ScoreHarmonyLayer } from './score-harmony-layer';
+import type { ScoreHarmonyLayer, ScoreHarmonyNote } from './score-harmony-layer';
 import { observeSuppliedProgression } from '@/domain/tab/progression-observation';
 import { analyzeSuppliedMelody } from '@/domain/tab/supplied-melody';
 import shared from './written-time-panel.module.css';
@@ -52,13 +52,17 @@ const errorMessage: Record<SaveChordError, string> = {
     overlap: 'This range overlaps a supplied chord. Change its boundaries or edit that chord.',
 };
 
+function writtenRangeLabel(binding: WrittenChordBinding) {
+    return `${exactLabel(binding.start)}–${exactLabel(binding.end)}`;
+}
+
 function rangeLabel(row: SuppliedChordRow, document: TabDocument) {
     const { placement, entry } = row;
     if (placement?.kind === 'positions') {
         if (placement.first === placement.last) return `Position ${placement.first + 1}`;
         return `Positions ${placement.first + 1}–${placement.last + 1}`;
     }
-    if (entry.binding.kind === 'written-time') return `${exactLabel(entry.binding.start)}–${exactLabel(entry.binding.end)} quarter notes`;
+    if (entry.binding.kind === 'written-time') return `${writtenRangeLabel(entry.binding)} quarter notes`;
     return positionLabel(entry.binding, document);
 }
 
@@ -125,14 +129,14 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const chosen = rows.find(row => row.entry.id === chosenId && row.entry.binding.kind === mode);
     const listPages = Math.ceil(entries.length / PAGE_SIZE);
     const currentListPage = Math.max(0, Math.min(listPage, listPages - 1));
-    const observeWritten = open && mode === 'written-time'
-        && (!!chosen?.placement || (readingOpen && currentMelody.ids.length > 0));
+    const layerAvailable = !!renderLayout && !draft;
+    const readingMelody = readingOpen && currentMelody.ids.length > 0;
+    // Written chord roles belong to the selected overlap; the melody detail uses the note's onset.
+    const selectedMelody = mode === 'positions' && readingMelody && layerSubject === 'melody';
+    const showChord = open || (layerAvailable && degreesVisible && !selectedMelody);
+    const observeWritten = mode === 'written-time' && ((showChord && !!chosen?.placement) || (open && readingMelody));
     const written = useMemo(() => observeWritten
         ? observeTabAcrossBarsWrittenTime(document, 1, { model: 'regular-bar-origins' }) : undefined, [document, observeWritten]);
-    const layerAvailable = !!renderLayout && mode === 'positions' && !draft;
-    const readingMelody = readingOpen && currentMelody.ids.length > 0;
-    const selectedMelody = readingMelody && layerSubject === 'melody';
-    const showChord = open || (layerAvailable && degreesVisible && !selectedMelody);
     const details = useMemo(() => showChord && chosen
         ? describeSuppliedChord(document, chosen, references ?? { scale: null, frame: null }, written)
         : null, [showChord, chosen, document, references, written]);
@@ -147,9 +151,10 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
         [progression, document, mode, currentMelody.ids, written]);
     const layer = useMemo<ScoreHarmonyLayer | null>(() => {
         if (!layerAvailable || !degreesVisible) return null;
-        const notes = new Map<string, { name: string; chordName: string; degree: string | null }>();
+        const notes = new Map<string, ScoreHarmonyNote>();
         const motions = new Map<string, { fromId: string; semitones: number }>();
         let label: string;
+        let accessibleLabel: string | undefined;
         if (selectedMelody && melodyReading) {
             label = 'Selected melody';
             for (const note of melodyReading.notes) {
@@ -158,18 +163,25 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
             for (const { from, to, semitones } of melodyReading.motions) {
                 motions.set(to.id, { fromId: from.id, semitones });
             }
-        } else if (!selectedMelody && chosen?.chord && chosen.placement?.kind === 'positions' && details) {
-            label = chosen.chord.name;
+        } else if (!selectedMelody && chosen?.chord && chosen.placement && details) {
+            const chordName = chosen.chord.name;
+            label = chordName;
+            if (chosen.entry.binding.kind === 'written-time') {
+                const range = writtenRangeLabel(chosen.entry.binding);
+                label = `${chordName} · ${range} ♩`;
+                accessibleLabel = `${chordName}, ${range} quarter notes from score start`;
+            }
             for (const note of details.notes) {
-                notes.set(note.noteId, { name: note.name, chordName: label, degree: note.chordDegree });
+                notes.set(note.noteId, { name: note.name, chordName, degree: note.chordDegree, writtenRelation: note.written?.relation });
             }
         } else return null;
         const ids = new Set(notes.keys());
         for (const [toId, { fromId }] of motions) { ids.add(fromId); ids.add(toId); }
-        return ids.size && resolveTabEvidence(document, { noteIds: [...ids] }) ? { label, notes, motions } : null;
+        return ids.size && resolveTabEvidence(document, { noteIds: [...ids] }) ? { label, accessibleLabel, notes, motions } : null;
     }, [layerAvailable, degreesVisible, selectedMelody, melodyReading, chosen, details, document]);
-    const chordLayerAvailable = layerAvailable && !!chosen?.chord && chosen.placement?.kind === 'positions' && (!details || detailNotes.length > 0);
-    const melodyLayerAvailable = layerAvailable && readingMelody && entries.length > 0
+    const chordLayerAvailable = layerAvailable && !!chosen?.chord && !!chosen.placement
+        && (detailNotes.length > 0 || (!showChord && chosen.placement.kind === 'positions'));
+    const melodyLayerAvailable = layerAvailable && mode === 'positions' && readingMelody && entries.length > 0
         && (!melodyReading || melodyReading.motions.length > 0 || melodyReading.notes.some(note => note.chord));
     const hasLayerSource = selectedMelody ? melodyLayerAvailable : chordLayerAvailable;
     // Keep the score switch reachable while the detail panel is closed, without running a hidden analysis.
@@ -204,7 +216,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
         setOpen(true);
         setOpeningSource('trigger');
         setReadingOpen(true);
-        if (layerAvailable && degreesVisible && entries.length && ids.length && onRevealEvidence) {
+        if (mode === 'positions' && layerAvailable && degreesVisible && entries.length && ids.length && onRevealEvidence) {
             const first = resolveTabEvidence(document, { noteIds: ids })?.notes[0];
             if (first) onRevealEvidence({ noteIds: [first.id] }, origin);
             return;
@@ -421,7 +433,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                 {entries.slice(currentListPage * PAGE_SIZE, (currentListPage + 1) * PAGE_SIZE).map(row => <li key={row.entry.id}>
                     <button type="button" className={shared.action} aria-pressed={chosenId === row.entry.id} disabled={!!draft}
                         onClick={() => { setChosenId(chosenId === row.entry.id ? null : row.entry.id); setLayerSubject('chord'); setNotePage(0); }}>
-                        <strong>{row.chord?.name ?? row.entry.chord.root}</strong>
+                        <strong>{row.chord?.name ?? row.entry.chord.root}</strong>{' '}
                         <span>{rangeLabel(row, document)}{!row.placement && ' · Review placement'}</span>
                     </button>
                 </li>)}
