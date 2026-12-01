@@ -1,4 +1,5 @@
-import { TAB_TUNINGS, type TabDiagnostic, type TabMoment, type TabNote, type TabParseOptions, type TabParseResult } from './types';
+import { parseTabChordSymbol } from './chord-symbol';
+import { TAB_TUNINGS, type ImportedTabChord, type TabDiagnostic, type TabMoment, type TabNote, type TabParseOptions, type TabParseResult } from './types';
 
 export const MAX_TAB_SOURCE_LENGTH = 65_536;
 export const MAX_TAB_MOMENTS = 1_024;
@@ -14,6 +15,30 @@ interface EndpointLink {
     source: { line: number; column: number };
 }
 const NATURAL_PC: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+type HeaderSymbol = { chord: ImportedTabChord['chord'] | null; column: number; text: string };
+interface ChordHeader { line: number; symbols: HeaderSymbol[]; hasTabs: boolean }
+
+function readChordHeader(text: string, line: number): ChordHeader | null {
+    const symbols: HeaderSymbol[] = [];
+    const resolved = new Map<string, HeaderSymbol['chord']>();
+    for (const token of text.matchAll(/[^\s|]+/g)) {
+        let chord = resolved.get(token[0]);
+        if (chord === undefined) {
+            chord = parseTabChordSymbol(token[0]);
+            resolved.set(token[0], chord);
+        }
+        // Recognize unsupported chord notation only to report it alongside supported
+        // neighbours. Prose containing a note name must never create a chord.
+        if (!chord && !/^[A-G](?:[#♯b♭]?)(?:(?:maj|min|sus|add|omit|dim|aug|alt|no|m|[0-9#♯b♭+°øΔ()/−-])|\/[A-G])+$/i.test(token[0])) return null;
+        symbols.push({ chord, column: token.index + 1, text: token[0] });
+    }
+    return symbols.length ? { line, symbols, hasTabs: text.includes('\t') } : null;
+}
+
+function shortChordName(text: string): string {
+    return text.length > 24 ? text.slice(0, 23) + '…' : text;
+}
 
 /** Conservative observer parser. Horizontal space conveys order, never duration. */
 export function parseAsciiTab(source: string, options: TabParseOptions = {}): TabParseResult {
@@ -37,6 +62,18 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
     const moments: TabMoment[] = [];
     let measureCount = 0;
     let pending: Row[] = [];
+    let headers: ChordHeader[] = [];
+    const chords: ImportedTabChord[] = [];
+    let muteCount = 0;
+
+    function leaveHeadersInSource(message: string) {
+        if (!headers.length) return;
+        const names = [...new Set(headers.flatMap(header => header.symbols.map(symbol => symbol.text)))];
+        const preview = names.slice(0, 4).map(shortChordName).join(', ') + (names.length > 4 ? '…' : '');
+        diagnostics.push({ severity: 'warning', message: `${preview} kept in source. ${message}`, line: headers[0].line, column: headers[0].symbols[0].column });
+        headers = [];
+    }
+
     const lines = source.split(/\r\n|\n|\r/);
 
     function parseBlock(rows: Row[]): TabParseResult | null {
@@ -65,7 +102,7 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
                 if (character === '-' || character === ' ' || character === '|') continue;
                 if (character === 'x' || character === 'X') {
                     tokens.push({ start: column, end: column + 1, fret: null, row: rowIndex });
-                    diagnostics.push({ severity: 'warning', message: 'Muted x was retained as an unpitched event and excluded from pitch analysis.', line: row.line, column: row.offset + column + 1 });
+                    muteCount++;
                     continue;
                 }
                 if ('hHpP/\\'.includes(character)) {
@@ -182,6 +219,7 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
             if (!target) return fail('A technique endpoint must be a played fret.', link.source.line, link.source.column);
             (link.token.techniques ??= []).push({ kind: link.kind, toNoteId: noteIds.get(target)!, notation: link.notation, source: link.source });
         }
+        const firstMoment = moments.length;
         for (const [column, group] of grouped) {
             if (moments.length >= MAX_TAB_MOMENTS) return fail(`Split the tab into excerpts of at most ${MAX_TAB_MOMENTS.toLocaleString('en-US')} onsets.`, rows[0].line, rows[0].offset + column + 1);
             const index = moments.length;
@@ -197,6 +235,38 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
                 ...(group.some(token => token.fret === null) ? { mutes: group.filter(token => token.fret === null).map(token => ({ string: token.row, source: { line: rows[token.row].line, column: rows[token.row].offset + token.start + 1 } })) } : {}),
             });
         }
+        if (headers.length) {
+            const [header] = headers;
+            if (headers.length > 1 || header.hasTabs || rows.some(row => row.offset !== rows[0].offset || lines[row.line - 1].includes('\t'))) {
+                leaveHeadersInSource('Ambiguous chord columns.');
+            } else if (capo > 0) {
+                leaveHeadersInSource('With a capo, confirm shape or concert pitch.');
+            } else {
+                // Match the first character to the exact printed onset, including the string prefix.
+                const bySourceColumn = new Map(moments.slice(firstMoment).map(moment => [moment.column + rows[0].offset, moment.id]));
+                let firstUnplaced: HeaderSymbol | undefined;
+                let unsupported = 0;
+                let unaligned = 0;
+                for (const symbol of header.symbols) {
+                    const momentId = bySourceColumn.get(symbol.column);
+                    if (momentId && symbol.chord) chords.push({ momentId, chord: symbol.chord });
+                    else {
+                        firstUnplaced ??= symbol;
+                        if (symbol.chord) unaligned++;
+                        else unsupported++;
+                    }
+                }
+                if (firstUnplaced) {
+                    const count = unsupported + unaligned;
+                    const first = shortChordName(firstUnplaced.text);
+                    const labels = count === 1 ? first : `${count.toLocaleString('en-US')} chord labels (from ${first})`;
+                    const reason = unsupported && unaligned ? 'Check names and columns.'
+                        : unsupported ? 'Unsupported chord name.' : 'No position at this column.';
+                    diagnostics.push({ severity: 'warning', message: `${labels} kept in source. ${reason}`, line: header.line, column: firstUnplaced.column });
+                }
+                headers = [];
+            }
+        }
         measureCount += internalBars.length + 1;
         return null;
     }
@@ -205,13 +275,19 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
         const trimmed = original.trim();
         if (!trimmed) {
             if (pending.length) return fail(`Each tab block needs six lines; this block has ${pending.length}.`, index + 1, 1);
+            leaveHeadersInSource('Place chord names directly above the TAB.');
             continue;
         }
         const indent = original.length - original.trimStart().length;
+        if (!pending.length && /^[A-Ga-g|]/.test(trimmed)) {
+            const header = !/^[A-Ga-g](?:#|b)?\|/.test(trimmed) && readChordHeader(original, index + 1);
+            if (header) { headers.push(header); continue; }
+        }
         const labelMatch = /^([A-Ga-g](?:#|b)?)(?=\|)/.exec(trimmed);
         const isRow = trimmed.includes('|') || trimmed.includes('--') || /^[-0-9xX]/.test(trimmed);
         if (!isRow) {
             if (pending.length) return fail(`Check string line ${pending.length + 1}. Enter all six tab lines together without intervening text.`, index + 1, indent + 1);
+            leaveHeadersInSource('Place chord names directly above the TAB.');
             diagnostics.push({ severity: 'warning', message: 'Text outside the tab was excluded from analysis.', line: index + 1, column: indent + 1 });
             continue;
         }
@@ -228,11 +304,13 @@ export function parseAsciiTab(source: string, options: TabParseOptions = {}): Ta
             pending = [];
         }
     }
+    leaveHeadersInSource('Place chord names directly above the TAB.');
     if (pending.length) return fail(`Each tab block needs six lines; this block has ${pending.length}.`, pending[0].line, pending[0].offset + 1);
     if (!moments.some(moment => moment.notes.length > 0 || (moment.mutes?.length ?? 0) > 0)) return fail('No notes or muted events found. Enter six tab lines with fret numbers or x, from the highest string to the lowest.');
     const occupiedMeasures = new Set(moments.map(moment => moment.measure));
     if (moments.length + measureCount - occupiedMeasures.size > MAX_TAB_MOMENTS) {
         return fail(`Keep the tab within ${MAX_TAB_MOMENTS.toLocaleString('en-US')} positions, including one editable position per empty measure.`);
     }
-    return { ok: true, diagnostics, document: { format: 'ascii', timing: 'order-only', source, tuningMidi: tuning, capo, moments, measureCount } };
+    if (muteCount) diagnostics.push({ severity: 'warning', message: `${muteCount} mute mark${muteCount === 1 ? '' : 's'} (x).` });
+    return { ok: true, diagnostics, ...(chords.length ? { chords } : {}), document: { format: 'ascii', timing: 'order-only', source, tuningMidi: tuning, capo, moments, measureCount } };
 }

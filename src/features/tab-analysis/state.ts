@@ -204,7 +204,7 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
         case 'parsed':
         case 'load-example': {
             if (!action.result.ok) return { ...state, diagnostics: action.result.diagnostics, editorOpen: true };
-            const { document: imported, diagnostics } = action.result;
+            const { document: imported, diagnostics, chords = [] } = action.result;
             const tuning = TAB_TUNINGS.find(candidate => candidate.id === state.tuningId)!;
             if ((action.type === 'parsed' && imported.source !== state.source) || imported.capo !== state.capo
                 || imported.tuningMidi.length !== tuning.midi.length
@@ -214,13 +214,17 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             if (!normalized) return state;
             const { document, nextId } = normalized;
             const first = document.moments[0];
+            const suppliedHarmony: SuppliedTabChord[] = chords.map(({ chord, momentId }, index) => ({
+                id: `supplied-chord-${nextId + 1 + index}`, scoreId: nextId, chord,
+                binding: { kind: 'positions', firstId: momentId, lastId: momentId },
+            }));
             const draft = { source: imported.source, sourceName: action.type === 'load-example' ? action.name : state.sourceName };
             const change = action.type === 'load-example' ? { before: { source: state.source, sourceName: state.sourceName }, after: draft } : undefined;
             return {
                 ...commit(state, { document, documentName: draft.sourceName, ...draft, libraryEntry: null, projectFileName: '',
-                    scoreId: nextId, originsRevision: nextId, suppliedHarmony: [],
+                    scoreId: nextId, originsRevision: nextId, suppliedHarmony,
                     selection: { start: 0, end: 0 }, activeCell: { momentId: first.id, string: 0 },
-                    analyzedSource: imported.source, editorOpen: false, nextId: nextId + 1 }, change), diagnostics,
+                    analyzedSource: imported.source, editorOpen: false, nextId: nextId + 1 + suppliedHarmony.length }, change), diagnostics,
             };
         }
         case 'set-fret': {
