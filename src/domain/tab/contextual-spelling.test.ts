@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeTabSelection } from './analysis';
+import { buildTabChordCandidates } from './chord-candidates';
+import { createTabCandidateFormatter } from './contextual-spelling';
+import { parseTabChordSymbol } from './chord-symbol';
 import { buildTabScoreAnnotations } from './annotations';
 import { createEmptyTabDocument, setTabFret } from './editing';
 import { parseNoteName } from '@/domain/shared/spelling';
@@ -26,6 +29,12 @@ const majorCases = [
 ];
 
 describe('one contextual chord spelling across TAB interpretations', () => {
+    it('keeps an adoptable chord name when a frame spelling would require a triple accidental', () => {
+        const candidate = buildTabChordCandidates([5, 9, 0, 3, 8]).find(item => item.key === '5:hendrix-7-sharp-9')!;
+        const format = createTabCandidateFormatter({ tonic: 'F#', mode: 'major', lens: 'jazz-pop' });
+        expect(format(candidate)).toMatchObject({ name: 'F7♯9', chord: candidate.chord, roman: null });
+        expect(parseTabChordSymbol(format(candidate).name)).toEqual(candidate.chord);
+    });
     it.each(majorCases)('uses $tonic major roots in labels, Romans and progression evidence', ({ tonic, sequence }) => {
         const root = 60 + parseNoteName(tonic)!.pitchClass;
         const chords = [[2, 5, 9], [7, 11, 14, 17], [0, 4, 7]].map(chord => chord.map(interval => root + interval));
