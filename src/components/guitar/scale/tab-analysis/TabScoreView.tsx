@@ -1232,7 +1232,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             timingReturn.current = null;
         }}>
         {harmony && onEdit
-            ? <SuppliedHarmonyPanel document={document} selection={selection} harmony={harmony} onEdit={onEdit}
+            ? <SuppliedHarmonyPanel key={harmony.scoreId} document={document} selection={selection} harmony={harmony} onEdit={onEdit}
                 initialReading={harmony.reading} onReadingChange={onReadingChange}
                 rows={suppliedRows} references={readingReferences} requestedChord={currentChordRequest} renderLayout={layout}
                 dismissRef={dismissProgression} onReturnToScore={() => focusEvidenceElement(analyzeButton.current ?? (current && buttons.current.get(cellKey(current))))}

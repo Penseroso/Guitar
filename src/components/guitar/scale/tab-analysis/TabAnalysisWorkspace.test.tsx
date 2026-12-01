@@ -449,4 +449,16 @@ describe('project replacement', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(screen.getByRole('heading', { name: 'Add supplied chord' })).toBeTruthy();
     });
+    it('starts a replacement ASCII score with its progression and analysis closed', async () => {
+        const user = userEvent.setup();
+        render(<Harness />);
+        await parseInput(user);
+        await user.click(screen.getByRole('button', { name: 'Analyze' }));
+        await user.click(screen.getByRole('button', { name: 'Read with my chords' }));
+        expect(screen.getByRole('region', { name: 'Supplied chord progression' })).toBeTruthy();
+        await parseInput(user);
+        expect(screen.queryByRole('region', { name: 'Supplied chord progression' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Analyze' }).getAttribute('aria-expanded')).toBe('false');
+    });
+
 });
