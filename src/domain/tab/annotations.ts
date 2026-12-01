@@ -58,18 +58,20 @@ export function buildTabScoreAnnotations(
 
     for (const moment of analysis.moments) {
         if (moment.kind !== 'chord' || !moment.candidates.length) continue;
-        const exact = moment.candidates.filter(candidate => candidate.match === 'exact').map(writableCandidate);
+        const exact = moment.candidates.filter(candidate => candidate.match === 'exact');
         if (!exact.length) {
             add('chord', moment.index, moment.index, 'Chord candidate',
                 `No complete chord formula matches these simultaneous notes. Registry alternatives: ${candidateDetail(moment.candidates.map(contextualCandidate))}.`, 'candidate', 'above');
             continue;
         }
         const source = exact.length === 1 ? 'observed' : 'candidate';
-        add('chord', moment.index, moment.index, namesLabel(exact.map(candidate => candidate.name)),
-            `${exact.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(exact)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: exact });
+        const choices = exact.map(writableCandidate);
+        add('chord', moment.index, moment.index, namesLabel(choices.map(candidate => candidate.name)),
+            `${choices.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(choices)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: choices });
         // Avoid presenting a partial set of Roman alternatives as a resolved reading.
-        if (exact.every(candidate => candidate.roman !== null)) {
-            const romans = [...new Set(exact.map(candidate => candidate.roman!))];
+        const readings = context.frame ? exact.map(contextualCandidate) : [];
+        if (readings.length && readings.every(candidate => candidate.roman !== null)) {
+            const romans = [...new Set(readings.map(candidate => candidate.roman!))];
             add('roman', moment.index, moment.index, namesLabel(romans),
                 `Conditional on the supplied ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode} key; no key or function is inferred.`, source, 'below');
         }
