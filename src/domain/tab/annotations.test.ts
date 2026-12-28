@@ -24,6 +24,9 @@ describe('score annotation evidence adapter', () => {
         ]);
         expect(result.filter(item => item.kind === 'roman').map(item => item.label)).toEqual(['I', 'V']);
         expect(result.filter(item => item.kind === 'progression')).toEqual([]);
+        for (const item of result) {
+            expect(item.evidenceNoteIds).toEqual([0, 1, 2].map(string => `note-${item.start}-${string}`));
+        }
     });
 
     it('keeps exact alternatives visible rather than silently adopting a familiar chord', () => {
@@ -33,6 +36,8 @@ describe('score annotation evidence adapter', () => {
         expect(result.find(item => item.kind === 'chord')?.label).toContain('C6');
         expect(result.find(item => item.kind === 'roman')?.label).toContain('vi7');
         expect(result.find(item => item.kind === 'roman')?.label).toContain('I6');
+        expect(result.find(item => item.kind === 'roman')?.detail).toContain('Am7 → vi7');
+        expect(result.find(item => item.kind === 'roman')?.detail).toContain('C6 → I6');
     });
 
     it('requires an explicit valid frame and preserves contextual root spelling', () => {
@@ -46,7 +51,8 @@ describe('score annotation evidence adapter', () => {
 
     it('marks incomplete registry readings as candidates without claiming a resolved Roman', () => {
         const result = annotations([[67, 71, 77]], cFrame);
-        expect(result.find(item => item.kind === 'chord')).toMatchObject({ label: 'Chord candidate', source: 'candidate' });
+        expect(result.find(item => item.kind === 'chord')).toMatchObject({ label: 'Chord candidate', source: 'candidate',
+            evidenceNoteIds: ['note-0-0', 'note-0-1', 'note-0-2'] });
         expect(result.find(item => item.kind === 'chord')?.detail).toContain('missing');
         expect(result.some(item => item.kind === 'roman' || item.kind === 'progression')).toBe(false);
     });
@@ -56,7 +62,8 @@ describe('score annotation evidence adapter', () => {
             ...noContext, scale: createScaleRef('Diatonic Modes', 'Ionian', 0),
         });
         expect(result.find(item => item.kind === 'scale')).toMatchObject({ start: 1, end: 3,
-            label: 'C Ionian · reference', source: 'reference', placement: 'above' });
+            label: 'C Ionian · reference', source: 'reference', placement: 'above',
+            evidenceNoteIds: ['note-1-0', 'note-2-0', 'note-3-0', 'note-3-1', 'note-3-2'] });
         expect(result.find(item => item.kind === 'scale')?.detail).toContain('1 note occurrence outside');
         expect(result.some(item => item.kind === 'roman')).toBe(false);
         expect(annotations([[]], { ...noContext, scale: createScaleRef('Diatonic Modes', 'Ionian', 0) })).toEqual([]);
@@ -76,8 +83,20 @@ describe('score annotation evidence adapter', () => {
         expect(result.some(item => item.kind === 'chord')).toBe(false);
         expect(result.find(item => item.kind === 'roman')).toMatchObject({ source: 'candidate' });
         expect(result.find(item => item.kind === 'roman')).toMatchObject({
-            detail: expect.stringContaining('Whole bar as one chord'), evidenceNoteIds: candidate!.evidenceNoteIds,
+            detail: expect.stringContaining('assumes the whole bar outlines one chord'), evidenceNoteIds: candidate!.evidenceNoteIds,
         });
+        expect(candidate?.detail).toContain('could outline');
+        expect(candidate?.detail).toContain(' or ');
+    });
+
+    it('explains missing fifths without adding any pitches to the evidence', () => {
+        const result = annotations([[67], [71], [77]], cFrame);
+        expect(result.find(item => item.kind === 'arpeggio')?.label).toBe('G7 (no 5)?');
+        expect(result.find(item => item.kind === 'roman')?.label).toBe('V7?');
+        for (const item of result.filter(item => item.kind === 'arpeggio' || item.kind === 'roman')) {
+            expect(item.detail).toContain('fifth is missing');
+            expect(item.evidenceNoteIds).toEqual(['note-0-0', 'note-1-0', 'note-2-0']);
+        }
     });
 
     it('groups equal dyad intervals within a measure and separates bar boundaries', () => {
@@ -95,8 +114,16 @@ describe('score annotation evidence adapter', () => {
         const result = annotations([[65], [60], [64], [67]], noContext, undefined, 1);
         const arpeggio = result.find(item => item.kind === 'arpeggio');
         expect(arpeggio).toMatchObject({ start: 1, end: 3, startMomentId: 'moment-1', endMomentId: 'moment-3', source: 'candidate' });
-        expect(arpeggio).toMatchObject({ detail: 'C · E · G', evidenceNoteIds: ['note-1-0', 'note-2-0', 'note-3-0'] });
+        expect(arpeggio).toMatchObject({ detail: expect.stringContaining('C · E · G'), evidenceNoteIds: ['note-1-0', 'note-2-0', 'note-3-0'] });
         expect(result.every(item => item.start >= 1)).toBe(true);
+    });
+
+    it('includes every occurrence in a mixed progression and excludes adjacent unrelated notes', () => {
+        const result = annotations([[63], [67, 71, 74, 79], [60], [64], [67], [60], [66]], cFrame, [1, 1, 2, 2, 2, 2, 3]);
+        expect(result.find(item => item.kind === 'progression')).toMatchObject({
+            start: 1, end: 5, label: 'V–I motion?', source: 'candidate',
+            evidenceNoteIds: ['note-1-0', 'note-1-1', 'note-1-2', 'note-1-3', 'note-2-0', 'note-3-0', 'note-4-0', 'note-5-0'],
+        });
     });
 
     it('places bounded strict progression evidence below the score, without a cadence label', () => {

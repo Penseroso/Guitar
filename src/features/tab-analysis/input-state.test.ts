@@ -14,6 +14,89 @@ function imported() {
 }
 function edit(state: TabAnalysisState, action: TabAnalysisAction) { return reduceTabAnalysis(state, action); }
 const quarter = { numerator: 1, denominator: 1 };
+const eighth = { numerator: 1, denominator: 2 };
+
+describe('rhythm entry', () => {
+    it('remembers a normalized duration on an empty cell without altering the score, history or analysis', () => {
+        const base = edit(createTabAnalysisState(), { type: 'analyze' });
+        const state = edit(base, { type: 'choose-duration', duration: { numerator: 2, denominator: 4 } });
+        expect(state.entryDuration).toEqual(eighth);
+        expect(state.document).toBe(base.document);
+        expect(state.past).toBe(base.past);
+        expect(state.analysisStatus).toBe('fresh');
+        expect(edit(state, { type: 'choose-duration', duration: eighth })).toBe(state);
+        expect(edit(state, { type: 'choose-duration', duration: { numerator: 0, denominator: 1 } })).toBe(state);
+        const project = decodeTabProject(encodeTabProject(state));
+        expect(project).not.toHaveProperty('entryDuration');
+        expect(edit(state, { type: 'open-project', project }).entryDuration).toBeUndefined();
+        const example = edit(state, { type: 'load-example', name: 'example', result: parseAsciiTab(source) });
+        expect(example.entryDuration).toBeUndefined();
+        expect(example.document!.moments[0].notes[0].duration).toBeUndefined();
+    });
+
+    it('uses the preference only on new frets, including continuous entry, and never writes a start', () => {
+        let state = createTabAnalysisState();
+        const momentId = state.activeCell!.momentId;
+        state = edit(state, { type: 'set-fret', momentId, string: 1, fret: 3 });
+        state = edit(state, { type: 'choose-duration', duration: eighth });
+        state = edit(state, { type: 'set-fret', momentId, string: 0, fret: 0 });
+        state = edit(state, { type: 'set-fret', momentId, string: 1, fret: 5 });
+        expect(state.document!.moments[0].notes.map(n => n.duration)).toEqual([eighth, undefined]);
+        state = edit(state, { type: 'choose-duration', duration: quarter });
+        expect(state.document!.moments[0].notes.map(n => n.duration)).toEqual([quarter, undefined]);
+        state = edit(state, { type: 'set-duration', momentId, string: 0, duration: eighth });
+        state = edit(state, { type: 'set-fret', momentId, string: 0, fret: 12 });
+        const next = edit(state, { type: 'insert-moment', afterId: momentId, input: { string: 2, fret: 7 } });
+        expect(next.document!.moments[0].notes.map(n => n.duration)).toEqual([eighth, undefined, quarter]);
+        expect(next.document!.moments.every(m => !m.beatOffset)).toBe(true);
+        expect(edit(next, { type: 'undo' }).document).toBe(state.document);
+    });
+
+    it('commits a pending fret and chosen duration in one undo step with stable selection and IDs', () => {
+        const base = createTabAnalysisState();
+        const input = { ...base.activeCell!, fret: 12 };
+        const state = edit(base, { type: 'choose-duration', duration: eighth, input });
+        const note = state.document!.moments[0].notes[0];
+        expect(note).toMatchObject({ id: `edit-note-${base.nextId}`, fret: 12, duration: eighth });
+        expect(state.nextId).toBe(base.nextId + 1);
+        expect(state.selection).toEqual(base.selection);
+        expect(edit(state, { type: 'undo' }).document).toBe(base.document);
+        const unchanged = edit(state, { type: 'choose-duration', duration: quarter, input });
+        expect(unchanged.nextId).toBe(state.nextId);
+        expect(unchanged.document!.moments[0].notes[0]).toMatchObject({ id: note.id, duration: quarter });
+        const invalid = edit(state, { type: 'choose-duration', duration: quarter, input: { ...input, fret: 37 } });
+        expect(invalid).toBe(state);
+    });
+
+    it('applies or clears the whole selection in one edit, preserving starts, links and unselected events', () => {
+        let state: TabAnalysisState = { ...createTabAnalysisState(), document: createEmptyTabDocument(5), nextId: 5 };
+        const [a, b, c, d, e] = state.document!.moments.map(m => m.id);
+        state = edit(state, { type: 'set-fret', momentId: a, string: 0, fret: 5 });
+        state = edit(state, { type: 'set-fret', momentId: a, string: 1, fret: 5 });
+        state = edit(state, { type: 'set-sustain', momentId: b, string: 0, enabled: true });
+        state = edit(state, { type: 'set-rest', momentId: c, enabled: true });
+        state = edit(state, { type: 'set-beat-offset', momentId: c, offset: quarter });
+        state = edit(state, { type: 'set-mute', momentId: d, string: 3, enabled: true });
+        state = edit(state, { type: 'set-fret', momentId: e, string: 2, fret: 4 });
+        state = edit(state, { type: 'select', selection: { start: 3, end: 0 } });
+        state = edit(state, { type: 'analyze' });
+        const timed = edit(state, { type: 'choose-duration', duration: eighth });
+        const moments = timed.document!.moments;
+        expect(moments[0].notes.map(n => n.duration)).toEqual([eighth, eighth]);
+        expect(moments[1].sustains).toEqual([{ noteId: moments[0].notes[0].id, duration: eighth }]);
+        expect(moments[2]).toMatchObject({ beatOffset: quarter, rest: { duration: eighth } });
+        expect(moments[3]).toBe(state.document!.moments[3]);
+        expect(moments[4]).toBe(state.document!.moments[4]);
+        expect(timed.analysisStatus).toBe('stale');
+        expect(edit(timed, { type: 'choose-duration', duration: eighth })).toBe(timed);
+        const undo = edit(timed, { type: 'undo' });
+        expect(undo.document).toBe(state.document);
+        expect(edit(undo, { type: 'redo' }).document).toBe(timed.document);
+        const cleared = edit(timed, { type: 'choose-duration' });
+        expect(cleared.entryDuration).toBeUndefined();
+        expect(cleared.document).toEqual(state.document);
+    });
+});
 
 describe('input metadata in the canonical TAB session', () => {
     it('copies internal technique links and durations without stale targets, source coordinates or onset guesses', () => {

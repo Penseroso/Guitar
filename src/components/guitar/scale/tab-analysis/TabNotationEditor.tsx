@@ -5,16 +5,12 @@ import type { TabDocument, TabFraction, TabMoment } from '@/domain/tab/types';
 import type { TabActiveCell, TabAnalysisAction } from '@/features/tab-analysis/state';
 import { canSustainFromPrevious, normalizeTabFraction } from '@/domain/tab/input-capabilities';
 import { hasTabJoinTimingConflict, hasTabSplitTimingConflict } from '@/domain/tab/editing';
+import { suggestedBeatOffset } from '@/domain/tab/rhythm-entry';
 import { SwipePicker } from '../../harmony/SwipePicker';
+import { DurationChoices, durationName } from './DurationChoices';
+import { commonDuration } from './ScoreRhythm';
 import styles from './tab-analysis.module.css';
 
-const durationOptions = [
-    { value: '', label: 'Unknown' }, { value: '4/1', label: 'Whole' },
-    { value: '2/1', label: 'Half' }, { value: '3/2', label: 'Dotted quarter' },
-    { value: '1/1', label: 'Quarter' }, { value: '1/2', label: 'Eighth' },
-    { value: '1/3', label: 'Triplet eighth' }, { value: '1/4', label: 'Sixteenth' },
-    { value: '1/8', label: 'Thirty-second' },
-];
 const fractionValue = (value?: TabFraction) => value ? `${value.numerator}/${value.denominator}` : '';
 const fractionFromValue = (value: string): TabFraction | undefined => {
     if (!value) return undefined;
@@ -34,12 +30,19 @@ export function TabMeasureEditor({ document, measure, dispatch }: { document: Ta
 }
 
 export interface TabNotationDraftState { dirty: boolean; composing: boolean }
-function PositionOffset({ moment, dispatch, onDraftStateChange }: { moment: TabMoment; dispatch: (action: TabAnalysisAction) => void; onDraftStateChange?: (state: TabNotationDraftState) => void }) {
-    const [numerator, setNumerator] = useState(moment.beatOffset?.numerator.toString() ?? '');
-    const [denominator, setDenominator] = useState(moment.beatOffset?.denominator.toString() ?? '1');
+function PositionOffset({ moment, suggestion, dispatch, onDraftStateChange }: {
+    moment: TabMoment;
+    suggestion?: TabFraction;
+    dispatch: (action: TabAnalysisAction) => void;
+    onDraftStateChange?: (state: TabNotationDraftState) => void;
+}) {
+    const savedNumerator = moment.beatOffset?.numerator.toString() ?? '';
+    const savedDenominator = moment.beatOffset?.denominator.toString() ?? '1';
+    const [numerator, setNumerator] = useState(savedNumerator);
+    const [denominator, setDenominator] = useState(savedDenominator);
     const composing = useRef(false);
     const report = (n: string, d: string, ime = composing.current) => onDraftStateChange?.({
-        dirty: n !== (moment.beatOffset?.numerator.toString() ?? '') || d !== (moment.beatOffset?.denominator.toString() ?? '1'), composing: ime,
+        dirty: n !== savedNumerator || d !== savedDenominator, composing: ime,
     });
     useLayoutEffect(() => {
         onDraftStateChange?.({ dirty: false, composing: false });
@@ -47,6 +50,7 @@ function PositionOffset({ moment, dispatch, onDraftStateChange }: { moment: TabM
     }, [moment.id, onDraftStateChange]);
     const valid = /^\d{1,4}$/.test(numerator) && /^\d{1,4}$/.test(denominator)
         && Number(numerator) <= 1024 && Number(denominator) >= 1 && Number(denominator) <= 1024;
+    const dirty = numerator !== savedNumerator || denominator !== savedDenominator;
     return <div className={styles.notationRow} onCompositionStart={() => { composing.current = true; report(numerator, denominator, true); }}
         onCompositionEnd={() => { composing.current = false; report(numerator, denominator, false); }}
         onKeyDown={event => { if (event.nativeEvent.isComposing || composing.current) event.stopPropagation(); }}>
@@ -63,26 +67,31 @@ function PositionOffset({ moment, dispatch, onDraftStateChange }: { moment: TabM
                 onDraftStateChange?.({ dirty: false, composing: false });
                 dispatch({ type: 'set-beat-offset', momentId: moment.id, offset });
             }}>Set start</button>
-            <button type="button" className={styles.textAction} onClick={() => {
+            {dirty && <button type="button" className={styles.textAction} onClick={() => {
                 if (composing.current) return;
-                setNumerator(moment.beatOffset?.numerator.toString() ?? ''); setDenominator(moment.beatOffset?.denominator.toString() ?? '1');
+                setNumerator(savedNumerator); setDenominator(savedDenominator);
                 onDraftStateChange?.({ dirty: false, composing: false });
-            }}>Cancel start input</button>
+            }}>Cancel start input</button>}
+            {!dirty && suggestion && <button type="button" className={styles.textAction} onClick={() => {
+                if (!composing.current) dispatch({ type: 'set-beat-offset', momentId: moment.id, offset: suggestion });
+            }}>Use suggested start · {suggestion.denominator === 1 ? suggestion.numerator : fractionValue(suggestion)}</button>}
             {moment.beatOffset && <button type="button" className={styles.textAction} onClick={() => { if (!composing.current) dispatch({ type: 'set-beat-offset', momentId: moment.id, offset: undefined }); }}>Clear start</button>}
         </div>
     </div>;
 }
 
-/** Optional written information; no placement, duration or sounding pitch is auto-filled. */
-export function TabNotationEditor({ document, cell, dispatch, onClose, onDraftStateChange }: { document: TabDocument; cell: TabActiveCell; dispatch: (action: TabAnalysisAction) => void; onClose?: () => void; onDraftStateChange?: (state: TabNotationDraftState) => void }) {
+/** Written starts are always optional, even with a known duration. */
+export function TabNotationEditor({ document, cell, range, dispatch, onClose, onDraftStateChange }: {
+    document: TabDocument; cell: TabActiveCell; range?: readonly TabMoment[];
+    dispatch: (action: TabAnalysisAction) => void; onClose?: () => void;
+    onDraftStateChange?: (state: TabNotationDraftState) => void;
+}) {
     const moment = document.moments.find(item => item.id === cell.momentId);
     if (!moment) return null;
     const note = moment.notes.find(item => item.string === cell.string);
     const sustain = moment.sustains?.find(item => document.moments.some(onset => onset.notes.some(source => source.id === item.noteId && source.string === cell.string)));
     const muted = !!moment.mutes?.some(item => item.string === cell.string);
-    const duration = moment.rest?.duration ?? note?.duration ?? sustain?.duration;
-    const durationValue = fractionValue(duration);
-    const availableDurations = durationOptions.some(option => option.value === durationValue) ? durationOptions : [...durationOptions, { value: durationValue, label: `${durationValue} quarter notes` }];
+    const duration = range ? commonDuration(range) : moment.rest?.duration ?? note?.duration ?? sustain?.duration;
     const next = document.moments[moment.index + 1];
     const hasBarline = !!next && next.measure !== moment.measure;
     const conflict = hasBarline ? hasTabJoinTimingConflict(document, moment.id) : hasTabSplitTimingConflict(document, moment.id);
@@ -99,10 +108,12 @@ export function TabNotationEditor({ document, cell, dispatch, onClose, onDraftSt
                 <button type="button" className={styles.textAction} aria-pressed={!!sustain} disabled={!sustain && !canSustainFromPrevious(document, moment.id, cell.string)} onClick={() => dispatch({ type: 'set-sustain', ...cell, enabled: !sustain })}>Tie previous</button>
             </div>
         </div>
-        {(note || sustain || moment.rest) && <div className={styles.notationRow}>
-            <SwipePicker label="Duration" value={durationValue} options={availableDurations} onChange={value => dispatch({ type: 'set-duration', ...cell, duration: fractionFromValue(value) })} />
+        {(range || note || sustain || moment.rest) && <div className={styles.notationRow}>
+            <span>Duration · {range && `All notes in positions ${range[0].index + 1}–${range[range.length - 1].index + 1} · `}{duration === null ? 'Mixed' : durationName(duration)}</span>
+            <DurationChoices value={duration} onChange={duration => dispatch({ type: 'choose-duration', duration })} />
         </div>}
-        <PositionOffset key={`${moment.id}:${fractionValue(moment.beatOffset)}`} moment={moment} dispatch={dispatch} onDraftStateChange={onDraftStateChange} />
+        <PositionOffset key={`${moment.id}:${fractionValue(moment.beatOffset)}`} moment={moment}
+            suggestion={suggestedBeatOffset(document, moment.id)} dispatch={dispatch} onDraftStateChange={onDraftStateChange} />
         <div className={styles.notationRow}>
             <button type="button" className={styles.textAction} aria-pressed={hasBarline}
                 disabled={conflict || (!hasBarline && (document.measureCount >= 1024 || (!next && document.moments.length >= 1024)))}

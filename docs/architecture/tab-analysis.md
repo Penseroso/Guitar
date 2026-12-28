@@ -90,7 +90,8 @@ control opens a contextual editor to add/remove its following
 barline. Dense systems scroll inside the score viewport,
 including on mobile, with 44px input targets and no horizontal page overflow.
 Each new bar starts with an editable placeholder. An empty score offers a fret-entry hint.
-Analyze appears when the score has pitched notes or supplied chords. Timing holds
+Analyze TAB is always visible and needs at least one pitched note. More tools
+exposes supplied-chord readings and timing tools. Timing holds
 the notation checks and written-time view. Pointer-specific editing hints are available under Controls.
 
 My chords opens the progression when the score has supplied chords. The reading
@@ -124,6 +125,31 @@ SwipePicker/quiet text actions retain 44px targets. x/X also works in direct nat
 The score distinguishes R, x and a tied fret; duration/technique details are accessible
 and available beside the selected cell. Imported techniques are displayed, not manually
 authored through a new effects editor.
+
+### Rhythm entry
+
+The quick duration toolbar shows whole-note fractions, with ? for unknown.
+Note & rhythm also offers a dotted quarter, triplet eighth and thirty-second.
+With focus on a fret or column, W/H/Q/E/S/T choose whole through thirty-second,
+D chooses dotted quarter, R chooses triplet eighth and U clears the length.
+These shortcuts leave modifier keys, IME composition and other form fields alone.
+Column headings show shared lengths or Mixed when voices differ.
+
+Choosing a length applies it to the current note, continuation or rest. A selection
+of several positions changes every such event in the range in one undo step.
+Changing a pending numeric fret and its duration also takes one undo step.
+The last choice applies to new frets, including continuous entry. On an empty
+cell only the preference changes. Correcting an existing fret preserves its
+length, including unknown. Undo restores the written events independently
+of this preference. Imports, examples and opened projects reset the preference.
+Only written lengths and starts are part of the saved score.
+
+For an unknown start, Note & rhythm can offer a contiguous placement in quarter
+notes. It sums exact common durations from the nearest written start in the
+bar or from the barline. A blank, mute-only position, unknown or conflicting
+length, out-of-range fraction, meter boundary or collision with the next
+written start suppresses the suggestion. Only explicit acceptance writes a
+start. Manual drafts hide the suggestion. Existing starts never shift.
 
 Tie previous requires a previous same-string note/continuation; unknown blanks, rests
 and same-string mutes block this shortcut. A different-pitch current note is not silently
@@ -166,11 +192,11 @@ redesign remain outside P0.
 
 ## Explicit analysis and score annotations
 
-Analyze opens the available tools. Patterns takes a snapshot of the whole committed
-score and its context. An explicit multi-position selection offers chord and melody
+Analyze TAB commits a valid pending fret and takes a snapshot of the whole score
+and its context in one action. An explicit multi-position selection offers chord and melody
 actions at the selected system. Selection-scoped analysis is also available in the domain reducer.
-Committing the first pitched note exposes Analyze. Cursor movement preserves the snapshot.
-Score, instrument and context changes hide stale annotations until Patterns runs again.
+Cursor movement preserves the snapshot. Score, instrument and context changes
+hide stale annotations until Reanalyze TAB runs.
 Undo and redo also require a new reading. Text import alone does not analyze.
 Failed imports preserve the existing score and its fresh snapshot.
 
@@ -181,6 +207,12 @@ progression patterns. Generic mixed-contour labels are omitted where a specific 
 pattern already describes the run. Candidate labels retain uncertainty. Clicking a label
 reveals its evidence beside that system; there is no persistent detail sidebar. Annotations
 can be hidden without losing the snapshot.
+Results by bar lists readings in score order with bar and position ranges.
+Choosing a row reveals its source system, highlights the frets with their
+analyzed pitch names and focuses the explanation. Escape returns to the row
+without moving the edit cursor. Repetitions highlight all occurrences.
+The Yours lane identifies named chords. Roman readings link chord alternatives
+to the supplied key, while reference-scale labels report pitch membership.
 The key shortcut beside Analyze opens the existing context without assigning a key.
 Candidate question marks cannot be clipped away with their labels; evidence wraps outside
 the scrolling score. Annotation lanes pack in position order.

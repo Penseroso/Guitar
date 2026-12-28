@@ -103,6 +103,9 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
     const annotations = useMemo(() => state.analysisStatus === 'fresh' && state.analysis
         ? buildTabScoreAnnotations(state.analysis.result, state.analysis.context) : [],
     [state.analysisStatus, state.analysis]);
+    const analyzedPitches = useMemo(() => state.analysisStatus === 'fresh' && state.analysis
+        ? new Map(state.analysis.result.notes.map(note => [note.id, note.name])) : undefined,
+    [state.analysisStatus, state.analysis]);
     const hasNotes = !!state.document?.moments.some(moment => moment.notes.length);
     const hasUnpitchedEvents = !!state.document?.moments.some(moment => moment.rest || moment.mutes?.length || moment.sustains?.length);
     const hasNotation = !!state.document?.meter || !!state.document?.moments.some(moment => moment.beatOffset || moment.rest || moment.mutes?.length || moment.sustains?.length
@@ -113,7 +116,7 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
     const scoreFirst = entryLayout.scoreId === state.scoreId ? entryLayout.scoreFirst : startsEmpty;
     if (entryLayout.scoreId !== state.scoreId) setEntryLayout({ scoreId: state.scoreId, scoreFirst });
     const keyTitle = state.context.frame && `${state.context.frame.tonic} ${state.context.frame.mode}`;
-    const showPatternKey = !!keyTitle || annotations.some(item => item.kind === 'chord' || item.kind === 'arpeggio');
+    const showPatternKey = !!keyTitle || hasNotes || draftStatus === 'note';
     const openKeyContext = () => {
         setContextOpen(true);
         requestAnimationFrame(() => {
@@ -206,15 +209,19 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
         cell?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         cell?.click();
     };
-    let status = 'Ready to read TAB patterns across the score.';
-    let visibleStatus = true;
-    if (!hasNotes) status = hasUnpitchedEvents ? 'No pitched notes.' : 'Type a fret (0–36) to explore chords, intervals and patterns.';
-    else if (state.analysisStatus === 'stale') status = 'Score changed. Read TAB patterns again.';
+    const removingPitch = (draftStatus === 'empty' || draftStatus === 'mute') && state.activeCell;
+    const canAnalyze = draftStatus === 'note' || (draftStatus !== 'invalid' && hasNotes && (!removingPitch ||
+        state.document?.moments.some(moment => moment.notes.some(note =>
+            moment.id !== removingPitch.momentId || note.string !== removingPitch.string))));
+    let status = 'Ready to analyze the whole TAB.';
+    if (draftStatus === 'invalid') status = 'Enter a fret from 0–36 or cancel the edit.';
+    else if (!canAnalyze) status = hasUnpitchedEvents ? 'No pitched notes.' : 'Type a fret (0–36) to explore chords, intervals and patterns.';
+    else if (state.analysisStatus === 'stale') status = 'TAB or context changed. Analyze again.';
+    else if (state.analysisStatus === 'fresh' && draftStatus) status = 'Analyze to include this edit, or press Esc to cancel.';
     else if (state.analysisStatus === 'fresh' && !annotations.length) status = 'No patterns found.';
-    else {
-        visibleStatus = false;
-        if (state.analysisStatus === 'fresh') status = 'Analyzed whole score. Select a score annotation for its evidence.';
-    }
+    else if (state.analysisStatus === 'fresh') status = annotationsVisible
+        ? 'Analyzed whole score. Choose a label to see its notes.'
+        : 'Analysis hidden. Turn on annotations to see results.';
     return <section ref={workspace} className={styles.workspace} aria-label="Tab analysis workspace"
         onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}>
         {replacement && <ReplaceTabDialog replacement={replacement} onCancel={() => setReplacement(null)}
@@ -322,27 +329,27 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
                     <h2 ref={scoreHeading} tabIndex={-1}>Your tab</h2>
                     <span className={styles.meta}>{state.libraryEntry?.name || state.documentName || state.projectFileName || 'Untitled'} · {state.document.measureCount} {state.document.measureCount === 1 ? 'bar' : 'bars'} · {state.document.moments.length} {state.document.moments.length === 1 ? 'position' : 'positions'}</span>
                 </div>
-                <div className={`${styles.meta} ${styles.analysisStatus}`}>
-                    <p className={visibleStatus ? undefined : 'sr-only'} role="status" aria-label="Analysis status">{status}</p>
-                    {!visibleStatus && <p>{state.analysisStatus === 'fresh'
-                        ? annotationsVisible ? 'Choose a label on the TAB to see its notes.' : 'Turn on Annotations under Analyze to see results.'
-                        : 'Choose Analyze → Patterns to see the results on your TAB.'}</p>}
-                    <p className={styles.desktopHint}>↑ ↓ String · ← → Position · Stack frets to play together</p>
-                    <p className={styles.touchHint}>Tap a string. Stack frets to play together.</p>
-                </div>
                 <TabScoreView scoreFirst={scoreFirst} key={projectGeneration} projectGuard={projectGuard} onReadingChange={reportReading} document={state.document} selection={state.selection} extend={false} focusedNoteId={null}
                     readingReferences={readingReferences}
                     harmony={state}
                     timingContext={!state.document.meter && <p className={styles.meta}>Positions show order. Starts and lengths use quarter notes.</p>}
-                    patternActions={<div className={styles.actions}>
-                        <button className={styles.textAction} type="button" aria-label="Read TAB patterns"
-                            disabled={draftStatus === 'invalid' || (!hasNotes && draftStatus !== 'note')}
-                            onClick={() => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); }}>Patterns</button>
-                        {showPatternKey && <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}
-                            aria-label={keyTitle ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}>{keyTitle ? `Key · ${keyTitle}` : 'Key'}</button>}
-                        {annotations.length > 0 && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
-                            onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
-                    </div>}
+                    entryDuration={state.entryDuration} analyzedPitches={analyzedPitches}
+                    patternActions={{
+                        enabled: !!canAnalyze,
+                        stale: hasNotes && state.analysisStatus === 'stale',
+                        onAnalyze: () => { cancelRead(); dispatch({ type: 'analyze', scope: 'all' }); setAnnotationsVisible(true); },
+                        controls: <>
+                            {showPatternKey && <button type="button" className={styles.textAction} onClick={openKeyContext} aria-expanded={contextOpen}
+                                aria-label={keyTitle ? `Key: ${keyTitle}` : 'Add key for Roman / progression'}>{keyTitle ? `Key · ${keyTitle}` : 'Set key'}</button>}
+                            {annotations.length > 0 && <button className={styles.textAction} type="button" aria-pressed={annotationsVisible}
+                                onClick={() => setAnnotationsVisible(visible => !visible)}>Annotations <span aria-hidden="true">{annotationsVisible ? '●' : '○'}</span></button>}
+                        </>,
+                        status: <div className={`${styles.meta} ${styles.analysisStatus}`}>
+                            <p role="status" aria-label="Analysis status">{status}</p>
+                            <p className={styles.desktopHint}>↑ ↓ String · ← → Position · Stack frets to play together</p>
+                            <p className={styles.touchHint}>Tap a string. Stack frets to play together.</p>
+                        </div>,
+                    }}
                     scoreFooter={<div className={styles.scoreTools}>
                         <button className={styles.textAction} type="button" title="Undo (Ctrl+Z)" disabled={state.past.length === 0}
                             onClick={() => dispatch({ type: 'undo' })}><Undo2 aria-hidden="true" size={17} />Undo</button>
@@ -352,6 +359,8 @@ export function TabAnalysisWorkspace({ state, dispatch, exploredScale, projectRe
                             <summary>Controls</summary>
                             <p data-tab-edit-hint className={`${styles.meta} ${styles.desktopHint}`}>↑ ↓ change string · ← → move position · Insert adds a position. With Continuous on, → or Enter after a fret extends the bar.</p>
                             <p className={`${styles.meta} ${styles.desktopHint}`}>Shift + ← → selects a range · Ctrl+D duplicates · Ctrl+C / Ctrl+V copies and pastes · Delete clears · Esc cancels.</p>
+                            <p className={`${styles.meta} ${styles.desktopHint}`}>W whole · H half · Q quarter · E eighth · S sixteenth · T thirty-second · D dotted quarter · R triplet eighth · U unknown</p>
+                            <p className={styles.meta}>A duration applies to the current note or all selected positions, then to new notes. Accept a suggested start in Note &amp; rhythm or leave it unknown.</p>
                             <p data-tab-edit-hint className={`${styles.meta} ${styles.touchHint}`}>Tap a string to enter a fret. Stack frets in one column for a chord. Hold a column header to delete it.</p>
                         </details>
                     </div>}

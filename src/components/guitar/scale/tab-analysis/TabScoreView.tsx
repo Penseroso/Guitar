@@ -4,6 +4,9 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { MAX_EDITABLE_TAB_MOMENTS, isEmptyTabMoment } from '@/domain/tab/editing';
 import { useScoreLayout } from './useScoreLayout';
 import { ScoreEditTools, type ScoreCommand } from './ScoreEditTools';
+import { ScoreRhythm, commonDuration } from './ScoreRhythm';
+import { durationLabel, durationShortcut } from './DurationChoices';
+import { ScoreResults, annotationLocation } from './ScoreResults';
 import { scoreChordChoices } from './score-chord-choices';
 import { anchorScorePopup } from './anchor-score-popup';
 import editStyles from './score-edit-tools.module.css';
@@ -34,6 +37,7 @@ import { getKeyName } from '@/domain/shared/keys';
 import { formatAccidentals } from '@/domain/shared/spelling';
 import type { ScoreHarmonyLayer } from './score-harmony-layer';
 import styles from './tab-score-editor.module.css';
+import workspaceStyles from './tab-analysis.module.css';
 
 export interface TabActiveCell { momentId: string; string: number }
 export type TabDraftStatus = 'note' | 'mute' | 'empty' | 'invalid' | null;
@@ -116,7 +120,7 @@ function ScoreSystems({ layer, renderSystems, tools, scoreFirst, panelDraftOpen,
 }
 
 export function TabScoreView({ document, selection, onSelect, extend, focusedNoteId,
-    activeCell, onActiveCellChange, onSetFret, onUndo, onRedo,
+    activeCell, onActiveCellChange, onSetFret, onUndo, onRedo, entryDuration, analyzedPitches,
     annotations = [], onInsertMoment, onDeleteMoments, onDraftStatusChange, onSetMute, onEdit, readingReferences, harmony, patternActions, timingContext, scoreFooter, projectGuard, onReadingChange, scoreFirst = false,
 }: {
     document: TabDocument;
@@ -139,7 +143,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     projectGuard?: React.Ref<() => boolean>;
     onReadingChange?: (document: TabDocument, reading: ProjectReading) => void;
     harmony?: { reading?: ProjectReading; scoreId: number; originsRevision: number; suppliedHarmony: readonly SuppliedTabChord[] };
-    patternActions?: React.ReactNode;
+    patternActions?: {
+        enabled: boolean; stale: boolean; onAnalyze: () => void;
+        controls: React.ReactNode; status: React.ReactNode;
+    };
+    analyzedPitches?: ReadonlyMap<string, string>;
+    entryDuration?: TabFraction;
     timingContext?: React.ReactNode;
     scoreFooter?: React.ReactNode;
     scoreFirst?: boolean;
@@ -194,7 +203,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const [draft, setDraftState] = useState<Draft | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [openAnnotation, setOpenAnnotation] = useState<{
-        annotation: TabScoreAnnotation; document: TabDocument; systemIndex: number; origin: HTMLButtonElement;
+        annotation: TabScoreAnnotation; document: TabDocument; systemIndex: number; origin: HTMLButtonElement; fromResults?: boolean;
     } | null>(null);
     const currentAnnotation = openAnnotation?.document === document && annotations.includes(openAnnotation.annotation) ? openAnnotation : null;
     if (openAnnotation && !currentAnnotation) setOpenAnnotation(null);
@@ -566,7 +575,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         draftRef.current = value; setDraftState(value);
         if (value === null) setTimingNotice(null);
         const fret = value && parseFret(value.text, !!onSetMute);
-        onDraftStatusChange?.(!value ? null : fret === undefined ? 'invalid'
+        onDraftStatusChange?.(!value || value.text === textAt(value.cell) ? null : fret === undefined ? 'invalid'
             : fret === null ? 'empty' : fret === 'x' ? 'mute' : 'note');
     };
     const fretAt = (cell: TabActiveCell) => document.moments.find(moment => moment.id === cell.momentId)?.notes.find(note => note.string === cell.string)?.fret ?? null;
@@ -698,9 +707,26 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         onDeleteMoments(document.moments.slice(lower, upper + 1).map(moment => moment.id));
     };
     const activeMoment = document.moments.find(moment => moment.id === current?.momentId);
+    const selectedRange = lower === upper ? undefined : document.moments.slice(lower, upper + 1);
     const activeChord = suppliedRows.find(({ placement }) => activeMoment && placement?.kind === 'positions'
         && placement.first <= activeMoment.index && placement.last >= activeMoment.index);
     const preview = previewFret(document, activeMoment, draft, !!onSetMute);
+    const timedEvent = activeMoment && current ? activeMoment.rest ??
+        activeMoment.notes.find(note => note.string === current.string) ?? sustainedAt(activeMoment, current.string) : undefined;
+    const chooseDuration = (duration?: TabFraction) => {
+        if (!onEdit || !current || composing.current || choosingMelody) return;
+        const edit = draftRef.current;
+        const fret = edit && parseFret(edit.text, !!onSetMute);
+        if (edit && typeof fret === 'number') {
+            setDraft(null);
+            setError(null);
+            onEdit({ type: 'choose-duration', duration, input: { ...edit.cell, fret } });
+        } else {
+            if (!commit() || !guardTiming()) return;
+            onEdit({ type: 'choose-duration', duration });
+        }
+        if (!columnMode) focusCell(current);
+    };
     const remaining = MAX_EDITABLE_TAB_MOMENTS - document.moments.length;
     const canDuplicate = upper - lower + 1 <= remaining;
     const canPaste = clipboard.length > 0 && clipboard.length <= remaining + (activeMoment && isEmptyTabMoment(activeMoment) ? 1 : 0);
@@ -924,6 +950,19 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     });
 
     const { scoreRef, systems } = useScoreLayout(document, !!draft || !!positionPopup);
+    const revealResult = (annotation: TabScoreAnnotation, origin: HTMLButtonElement) => {
+        const systemIndex = systems.findIndex(system =>
+            system.measures.some(measure => measure.number === document.moments[annotation.start].measure));
+        if (systemIndex < 0) return;
+        setEvidence(null);
+        setOpenAnnotation({ annotation, document, systemIndex, origin, fromResults: true });
+    };
+    const annotationDetail = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        if (!currentAnnotation?.fromResults) return;
+        annotationDetail.current?.focus({ preventScroll: true });
+        headers.current.get(currentAnnotation.annotation.startMomentId)?.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+    }, [currentAnnotation]);
 
     const timingTools = <div className={timingStyles.toolbar} {...readControls('written')}>
             {timingContext}
@@ -1030,7 +1069,10 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 return placed.length > 0 && <div className={styles.annotations} data-placement={placement} {...readControls('annotation')}>
                     {placed.map(({ annotation, label, start, end, lane }) => <button key={annotation.id} type="button"
                         disabled={!!choosingMelody}
-                        className={styles.annotation} style={{ gridColumn: `${start + 2} / span ${end - start + 1}`, gridRow: lane + 1 }}
+                        className={styles.annotation} style={{ gridColumn: `${start + 2} / span ${end - start + 1}`, gridRow: lane + 1,
+                            // Do not stretch a single-bar bracket across the empty remainder of the system.
+                            maxWidth: slots[start].measure === slots[end].measure && end > start
+                                ? `calc(var(--score-step) * ${end - start + 1})` : undefined }}
                         data-span={end > start} data-source={annotation.source} data-kind={annotation.kind}
                         aria-label={`${label}, ${annotation.kind} annotation`} title={remainingLabels.has(annotation.id) ? 'Alternative chord reading' : label} aria-expanded={annotation === selectedAnnotation}
                         aria-describedby={annotation === selectedAnnotation ? `${errorId}-annotation-detail` : undefined}
@@ -1070,7 +1112,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                         </div>}
                         {harmony && onEdit && visibleChords.length > 0 && <div className={harmonyStyles.scoreLabels} role="group" aria-label="Score chord names"
                             onPointerDownCapture={event => { if (!commit()) event.preventDefault(); }}>
-                            <span aria-hidden="true" />
+                            <span className={styles.yours} aria-hidden="true">Yours</span>
                             {visibleChords.map(chord => {
                                 const { moment, index } = slots[chord.start];
                                 if (!moment) return null;
@@ -1094,11 +1136,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                 style={{ gridColumn: `span ${Math.max(1, measure.moments.length)}` }}>
                                 {!onEdit && <span className={styles.measureNumber} aria-hidden="true">{measure.number}</span>}
                                 {measure.moments.map(({ moment, index }) => {
+                                    const length = commonDuration([moment]);
                                     const description = [
                                         moment.rest ? ['rest', durationDetail(moment.rest.duration)].filter(Boolean).join(', ') : '',
                                         ...moment.notes.map(note => `string ${note.string + 1}, fret ${note.fret}${note.duration ? `, ${durationDetail(note.duration)}` : ''}`),
                                         ...(moment.mutes ?? []).map(mute => `string ${mute.string + 1}, muted x`),
-                                        ...(moment.sustains ?? []).map(sustain => { const note = notesById.get(sustain.noteId); return note ? `string ${note.string + 1}, tied fret ${note.fret}` : 'sustain'; }),
+                                        ...(moment.sustains ?? []).map(sustain => { const note = notesById.get(sustain.noteId); return [note ? `string ${note.string + 1}, tied fret ${note.fret}` : 'sustain', durationDetail(sustain.duration)].filter(Boolean).join(', '); }),
                                     ].filter(Boolean).join('; ') || 'empty';
                                     return <button key={moment.id} ref={element => { if (element) headers.current.set(moment.id, element); else headers.current.delete(moment.id); }}
                                         type="button" tabIndex={columnMode && current?.momentId === moment.id ? 0 : -1} className={styles.header}
@@ -1115,7 +1158,10 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                             if (skipHeaderClick.current) { skipHeaderClick.current = false; return; }
                                             if (!commit()) { input.current?.focus(); return; }
                                             chooseHeader(moment.id, event.shiftKey || extend);
-                                        }}><span className={styles.onsetDot} aria-hidden="true" /></button>;
+                                        }}>
+                                        {length !== undefined && <span className={styles.duration} aria-hidden="true">{durationLabel(length)}</span>}
+                                        <span className={styles.onsetDot} aria-hidden="true" />
+                                    </button>;
                                 })}
                                 {touchActions && measure.moments.some(item => item.moment.id === touchActions) && <div role="group" aria-label="Column actions" data-column-actions="true"
                                     className={styles.touchActions} style={{ left: `clamp(0px, calc(${(measure.moments.findIndex(item => item.moment.id === touchActions) + .5)} * var(--score-step) - 26px), calc(100% - 52px))` }}
@@ -1154,19 +1200,21 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             const extendBar = barEnd && !isEmptyTabMoment(preview?.id === moment.id ? preview : moment);
                             const valueLabel = note ? `fret ${note.fret}` : mute ? 'muted x' : tiedNote ? `tied fret ${tiedNote.fret}` : moment.rest ? 'rest' : 'empty';
                             const relationship = note && layer?.notes.get(note.id);
+                            const evidencePitch = note && (annotationNotes?.has(note.id) || (chordEditor?.choices && chordEditor.moment === moment))
+                                ? analyzedPitches?.get(note.id) : undefined;
                             const degree = relationship?.degree ? formatAccidentals(relationship.degree) : null;
                             const carryIn = relationship?.writtenRelation === 'carry-in';
                             const writtenLabel = carryIn ? 'started before this chord'
                                 : relationship?.writtenRelation === 'starts-within' ? 'starts within this chord' : null;
                             const roleLabel = relationship && `${relationship.name}, ${degree ? `${relationship.chordName} degree ${degree}` : `outside ${relationship.chordName} formula`}`;
                             const movement = !annotationSteps && note ? layer?.motions.get(note.id) : undefined;
-                            const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, detail, roleLabel, writtenLabel,
+                            const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, evidencePitch, detail, roleLabel, writtenLabel,
                                 movement && describeMovement(movement.semitones)].filter(Boolean).join('; ');
                             return <div role="gridcell" aria-colindex={slotIndex + 2} aria-selected={isActive} className={styles.cell} key={key}
                                 data-bar-end={barEnd || undefined}
                                 data-active={isActive} data-selected={index >= lower && index <= upper} data-bar-start={startsBar}
                                 data-melody-picked={isMelodyNote || undefined} data-harmony-role={!!relationship || undefined}
-                                data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id) || comparedNotes?.has(note.id))) || undefined}>
+                                data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id) || comparedNotes?.has(note.id))) || !!evidencePitch || undefined}>
                                 <button ref={element => { if (element) buttons.current.set(key, element); else buttons.current.delete(key); }} type="button"
                                     className={styles.cellButton}
                                     aria-describedby={note && annotationNotes?.has(note.id) ? `${errorId}-annotation-detail` : undefined}
@@ -1196,7 +1244,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                             : tiedNote ? <span className={`${styles.fret} ${styles.sustain}`} aria-hidden="true">⌒{tiedNote.fret}</span>
                                                 : moment.rest && string === 0 ? <span className={`${styles.fret} ${styles.rest}`} aria-hidden="true">R</span>
                                                     : <span className={styles.empty} aria-hidden="true">·</span>}
-                                    {relationship && <span aria-hidden="true" className={styles.chordDegree}>{carryIn && '↳'}{degree ?? '○'}</span>}
+                                    {evidencePitch ? <span aria-hidden="true" className={styles.pitch}>{evidencePitch}</span>
+                                        : relationship && <span aria-hidden="true" className={styles.chordDegree}>{carryIn && '↳'}{degree ?? '○'}</span>}
                                 </button>
                                 {barEnd && onEdit && onInsertMoment && !choosingMelody && remaining > 0 &&
                                     <button type="button" className={styles.barTail} tabIndex={-1}
@@ -1225,7 +1274,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                         </div>
                         </div>
                         {visibleSteps.length > 0 && <div className={styles.melodicSteps} role="group" aria-label="Melodic intervals in semitones">
-                            <small className={styles.insertionLabel} aria-hidden="true">Semitones</small>
+                            <small className={styles.insertionLabel} aria-hidden="true">Half steps</small>
                             {visibleSteps.map(({ index, column, step }) => {
                                 return <span key={index} style={{ gridColumn: column + 2 }} role="img"
                                     aria-label={`Position ${index + 1}, ${describeMovement(step)}`}>
@@ -1253,7 +1302,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 {onEdit && meterBar !== null && system.some(measure => measure.number === meterBar) &&
                     <div ref={meterEditor}><TabMeasureEditor document={document} measure={meterBar} dispatch={onEdit} /></div>}
                 {onEdit && current && positionPopup === cellKey(current) && system.some(measure => measure.moments.some(item => item.moment.id === current.momentId)) &&
-                    <div ref={positionEditor} id={`${errorId}-position-editor`} data-position-editor="true" className={styles.positionPopup}
+                    <div ref={positionEditor} id={`${errorId}-position-editor`} data-position-editor="true" className={styles.positionPopup} tabIndex={-1}
                         onBlur={event => {
                             if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-timing-controls]')) return;
                             // Tab may pass through other controls before reaching Check timing.
@@ -1262,16 +1311,29 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPositionPopup(null);
                         }}
                         onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && !notationDraft.current.composing) { event.preventDefault(); closePositionEditor(); } }}>
-                        <TabNotationEditor document={document} cell={current} dispatch={onEdit} onClose={closePositionEditor} onDraftStateChange={reportNotationDraft} />
+                        <TabNotationEditor document={document} cell={current} range={selectedRange} dispatch={action => {
+                            // Setting or clearing a start remounts the fraction fields. Keep Escape in the editor.
+                            if (action.type === 'set-beat-offset') positionEditor.current?.focus({ preventScroll: true });
+                            onEdit(action);
+                        }} onClose={closePositionEditor} onDraftStateChange={reportNotationDraft} />
                     </div>}
                 {onEdit && systemIndex === systems.length - 1 && <button type="button" className={styles.addBar}
                     disabled={!!choosingMelody || document.moments.length >= 1024 || document.measureCount >= 1024}
                     onClick={() => { if (commit()) { setColumnMode(false); pendingBar.current = document; onEdit({ type: 'add-measures', count: 1 }); } }}>+ Add bar</button>}
-                {selectedAnnotation && <div className={styles.annotationDetail} role="note" aria-label="Annotation detail" {...readControls('annotation')}>
-                    <div><strong>{selectedAnnotation.label}</strong><p id={`${errorId}-annotation-detail`}>{selectedAnnotation.detail}</p></div>
+                {selectedAnnotation && <div className={styles.annotationDetail} role="note" aria-label="Annotation detail"
+                    ref={annotationDetail} tabIndex={-1} {...readControls('annotation')}
+                    onKeyDown={event => {
+                        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                            event.preventDefault();
+                            setOpenAnnotation(null);
+                            focusEvidenceElement(currentAnnotation?.origin);
+                        }
+                    }}>
+                    <div><strong>{selectedAnnotation.label}</strong> · {annotationLocation(document, selectedAnnotation)}
+                        <p id={`${errorId}-annotation-detail`}>{selectedAnnotation.detail}</p></div>
                     <button type="button" onClick={() => {
                         setOpenAnnotation(null);
-                        currentAnnotation?.origin.focus({ preventScroll: true });
+                        focusEvidenceElement(currentAnnotation?.origin);
                     }} aria-label="Close annotation detail">×</button>
                 </div>}
             </section>;
@@ -1311,9 +1373,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                         if (!commit() || !guardTiming()) return;
                         if (analysisExpanded) closeTool('analysis');
                         else setDisclosure({ scoreId: harmony?.scoreId, tool: 'analysis' });
-                    }}>Analyze</button>}
+                    }}>More tools</button>}
                 {analysisExpanded && <>
-                    {notesById.size > 0 && patternActions}
                     {chordTrigger && <div ref={harmonyControls} {...readControls('harmony')}>{chordTrigger}</div>}
                 </>}
                 {(!canAnalyze || analysisExpanded) && <span {...readControls('written')}><button type="button" ref={timingButton}
@@ -1350,6 +1411,27 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             </div>}
         </React.Fragment>;
         return <>
+            {patternActions && !choosingMelody && <div className={styles.analysisBar} data-timing-controls
+                onPointerDownCapture={event => {
+                    if (draftRef.current || notationDraft.current.dirty || notationDraft.current.composing) event.preventDefault();
+                }}>
+                <div className={workspaceStyles.analysisActions}>
+                    <button className={workspaceStyles.primary} type="button" disabled={!patternActions.enabled || panelDraftOpen}
+                        onClick={() => {
+                            if (!commit() || !canOpenScoreReading()) return;
+                            setPositionPopup(null);
+                            setOpenAnnotation(null);
+                            patternActions.onAnalyze();
+                        }}>
+                        {patternActions.stale ? 'Reanalyze TAB' : 'Analyze TAB'}
+                    </button>
+                    {patternActions.controls}
+                </div>
+                {patternActions.status}
+                {annotations.length > 0 && <div className={styles.summary} {...readControls('annotation')}>
+                    <ScoreResults document={document} annotations={annotations} selected={currentAnnotation?.annotation} onReveal={revealResult} />
+                </div>}
+            </div>}
             {layerControl && !choosingMelody && !timingExpanded && <div className={styles.layerTools} role="group" aria-label="Score harmony layer" {...readControls('harmony')}>
                 {layerControl}
                 {layer && <span>{layer.accessibleLabel
@@ -1360,21 +1442,25 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 {layer && Array.from(layer.notes.values()).some(note => note.degree === null) &&
                     <span><span aria-hidden="true">○ </span>Outside formula</span>}
             </div>}
-            {onEdit && current && preview && !choosingMelody && <ScoreEditTools
-                moment={preview} string={current.string} count={upper - lower + 1}
-                continuous={continuous} toggleContinuous={() => setContinuous(value => !value)}
-                onInsert={onInsertMoment && remaining > 0 ? () => insertAt(current) : undefined}
-                canPaste={canPaste} canDuplicate={canDuplicate} onCommand={runCommand}
-                chord={activeChord} frame={readingReferences?.frame ?? null} allowChords={!!harmony && !panelDraftOpen}
-                editorId={`${errorId}-position-editor`} editing={positionPopup === cellKey(current)}
-                trigger={positionTrigger} message={feedback}
-                onPointerDown={event => {
-                    if (draftRef.current || notationDraft.current.dirty || notationDraft.current.composing) event.preventDefault();
-                }}
-                onNotation={() => {
-                    if (commit()) setPositionPopup(previous => previous === cellKey(current) ? null : cellKey(current));
-                    else input.current?.focus();
-                }} />}
+            {onEdit && current && preview && !choosingMelody && <div className={editStyles.dock}>
+                <ScoreEditTools
+                    moment={preview} string={current.string} count={upper - lower + 1}
+                    continuous={continuous} toggleContinuous={() => setContinuous(value => !value)}
+                    onInsert={onInsertMoment && remaining > 0 ? () => insertAt(current) : undefined}
+                    canPaste={canPaste} canDuplicate={canDuplicate} onCommand={runCommand}
+                    chord={activeChord} frame={readingReferences?.frame ?? null} allowChords={!!harmony && !panelDraftOpen}
+                    editorId={`${errorId}-position-editor`} editing={positionPopup === cellKey(current)}
+                    trigger={positionTrigger} message={feedback}
+                    onPointerDown={event => {
+                        if (draftRef.current || notationDraft.current.dirty || notationDraft.current.composing) event.preventDefault();
+                    }}
+                    onNotation={() => {
+                        if (commit()) setPositionPopup(previous => previous === cellKey(current) ? null : cellKey(current));
+                        else input.current?.focus();
+                    }} />
+                <ScoreRhythm event={timedEvent} range={selectedRange}
+                    entryDuration={entryDuration} onChoose={chooseDuration} />
+            </div>}
             <ScoreSystems renderSystems={renderSystems} layer={layer} tools={tools} scoreFirst={scoreFirst} panelDraftOpen={panelDraftOpen}
                 rangeSystem={systems.findIndex(({ measures }) => measures.some(measure => measure.number === rangeMeasure))}
                 rangeTools={selectionActions && <div key="selection" className={timingStyles.selectionTools} hidden={!!choosingMelody}
@@ -1388,6 +1474,17 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     };
     return <div ref={scoreRef} className={styles.score} role="region" aria-label="Tab score — onsets in order" data-melody-mode={!!choosingMelody || undefined}
         onKeyDownCapture={event => {
+            if (onEdit && !choosingMelody && !event.nativeEvent.isComposing && !composing.current
+                && !event.ctrlKey && !event.metaKey && !event.altKey && event.target instanceof Element
+                && event.target.closest('[role="gridcell"] button, [role="gridcell"] input, [data-column-header]')) {
+                const duration = durationShortcut(event.key);
+                if (duration !== undefined) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    chooseDuration(duration ?? undefined);
+                    return;
+                }
+            }
             if (event.nativeEvent.isComposing || draftRef.current || timingBlocked()) return;
             if (onEdit && !choosingMelody && (event.ctrlKey || event.metaKey) && !event.altKey
                 && event.target instanceof Element && event.target.closest('[role="gridcell"] button, [data-column-header]')) {
@@ -1406,6 +1503,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             }
             // Editors and contextual controls retain their own Escape behavior.
             if (!(event.target instanceof Element) || !event.target.closest('[role="gridcell"] button, [data-column-header], [data-position-trigger]')) return;
+            if (currentAnnotation) {
+                event.preventDefault(); event.stopPropagation();
+                focusEvidenceElement(currentAnnotation.origin);
+                setOpenAnnotation(null);
+                return;
+            }
             if (currentEvidence) {
                 event.preventDefault(); event.stopPropagation();
                 const origin = currentEvidence.origin;

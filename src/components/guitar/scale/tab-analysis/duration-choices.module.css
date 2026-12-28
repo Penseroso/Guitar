@@ -1,0 +1,32 @@
+.choices, .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+}
+.choices {
+    color: var(--workspace-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.choices .row button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 4px;
+    border: 0;
+    color: var(--workspace-muted);
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+}
+.choices .row button:is(:hover, [aria-pressed="true"]) { color: #f4f4f5; }
+.choices .row button[aria-pressed="true"] {
+    text-decoration: underline;
+    text-underline-offset: 6px;
+    text-decoration-thickness: 2px;
+}
+.choices .row button:focus-visible {
+    outline: 2px solid var(--workspace-focus);
+    outline-offset: -2px;
+}

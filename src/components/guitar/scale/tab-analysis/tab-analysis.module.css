@@ -15,6 +15,8 @@
 .workspace .confirmMessage { margin: 10px 0 18px; color: var(--workspace-muted); }
 .eyebrow { font-size: 10px; letter-spacing: .18em; font-weight: 700; color: var(--workspace-muted); margin-bottom: 8px !important; }
 .actions { justify-content: flex-start; gap: 8px; }
+.analysisActions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
+.analysisActions .primary { min-width: 116px; min-height: 44px; padding: 8px 12px; }
 .textAction { display: inline-flex; gap: 8px; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 8px 4px; border: 0; background: none; color: var(--workspace-muted); text-align: left; transition: color 150ms ease; }
 .textAction:hover, .textAction[aria-pressed="true"], .textAction[aria-expanded="true"] { color: #fff; }
 .textAction[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 6px; }
@@ -48,7 +50,8 @@
 .capoControl input { min-width: 100px; min-height: 44px; flex: 1; accent-color: #e4e4e7; cursor: pointer; }
 .resultLayout { display: block; }
 .scoreHeading { gap: 2px 16px; margin-bottom: 6px; }
-.workspace .analysisStatus { margin-bottom: 10px; display: flex; justify-content: space-between; gap: 0 12px; flex-wrap: wrap; }
+.workspace .analysisStatus { flex: 1 1 320px; line-height: 1.5; }
+.analysisStatus > p:first-child { color: #e4e4e7; }
 .touchHint { display: none; }
 @media (hover: none), (pointer: coarse) { .desktopHint { display: none; } .touchHint { display: block; } }
 .notationRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; padding: 8px 4px; border-top: 1px solid var(--workspace-border); font-size: 12px; }

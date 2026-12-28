@@ -22,13 +22,8 @@ function Harness({ initialState }: { initialState?: ReturnType<typeof createTabA
 const editor = () => screen.getByRole('textbox', { name: 'Paste TAB' });
 const score = () => screen.getByRole('region', { name: 'Tab score — onsets in order' });
 const onset = (index: number) => within(score()).getByRole('button', { name: new RegExp(`^Onset ${index},`) });
-async function openAnalysis(user: ReturnType<typeof userEvent.setup>) {
-    const trigger = screen.getByRole('button', { name: 'Analyze' });
-    if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger);
-}
 async function readPatterns(user: ReturnType<typeof userEvent.setup>) {
-    await openAnalysis(user);
-    await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
+    await user.click(screen.getByRole('button', { name: /^(Reanalyze|Analyze) TAB$/ }));
 }
 async function parseInput(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Import TAB…' }));
@@ -43,6 +38,80 @@ function textFile(name: string, text: () => Promise<string>) {
 const chooseFile = (file: File) => fireEvent.change(screen.getByLabelText('Open a text tab file'), { target: { files: [file] } });
 
 describe('score-first explicit analysis workflow', () => {
+    it('applies quick rhythm to a pending two-digit fret in one undo and remembers it for a new open string', async () => {
+        const user = userEvent.setup(); render(<Harness />);
+        const rhythm = within(screen.getByRole('group', { name: 'Quick rhythm' }));
+        await user.click(screen.getByRole('button', { name: 'Write TAB' }));
+        await user.keyboard('12');
+        await user.click(rhythm.getByRole('button', { name: 'Eighth' }));
+        expect(onset(1).getAttribute('aria-label')).toContain('fret 12, duration 1/2');
+        await user.keyboard('{Control>}z{/Control}');
+        expect(onset(1).getAttribute('aria-label')).toContain('empty');
+        await user.keyboard('0{ArrowRight}5q');
+        expect(onset(1).getAttribute('aria-label')).toContain('fret 0, duration 1/2');
+        expect(onset(2).getAttribute('aria-label')).toContain('fret 5, duration 1/1');
+        await user.click(screen.getByRole('button', { name: /^Edit position/ }));
+        expect((screen.getByLabelText('Start numerator') as HTMLInputElement).value).toBe('');
+        await user.click(screen.getByRole('button', { name: 'Use suggested start · 1/2' }));
+        expect((screen.getByLabelText('Start numerator') as HTMLInputElement).value).toBe('1');
+        expect((screen.getByLabelText('Start denominator') as HTMLInputElement).value).toBe('2');
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('button', { name: 'Close position editor' })).toBeNull();
+    });
+
+    it('offers the full duration list for a range, including an entire chord', async () => {
+        const user = userEvent.setup(); render(<Harness />);
+        await parseInput(user);
+        await user.click(onset(1));
+        await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+        await user.click(screen.getByRole('button', { name: /rhythm for 2 positions/ }));
+        expect(screen.getByText(/All notes in positions 1–2/)).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Triplet eighth' }));
+        expect(onset(1).getAttribute('aria-label')?.match(/duration 1\/3/g)).toHaveLength(5);
+        expect(onset(2).getAttribute('aria-label')?.match(/duration 1\/3/g)).toHaveLength(6);
+        expect(onset(3).getAttribute('aria-label')).not.toContain('duration');
+    });
+
+    it('changes mixed durations across a backwards selection, restores them together and ignores invalid input', async () => {
+        const user = userEvent.setup(); render(<Harness />);
+        await user.click(screen.getByRole('button', { name: 'Write TAB' }));
+        await user.keyboard('3q{ArrowRight}5e');
+        await user.click(onset(2));
+        await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+        expect(screen.getByRole('group', { name: 'Quick rhythm' }).textContent).toContain('Mixed');
+        await user.keyboard('s');
+        for (const i of [1, 2]) expect(onset(i).getAttribute('aria-label')).toContain('duration 1/4');
+        await user.keyboard('{Control>}z{/Control}');
+        expect(onset(1).getAttribute('aria-label')).toContain('duration 1/1');
+        expect(onset(2).getAttribute('aria-label')).toContain('duration 1/2');
+        await user.keyboard('{ArrowDown}37h');
+        expect((screen.getByRole('textbox', { name: /Fret for string/ }) as HTMLInputElement).value).toBe('37');
+        expect(screen.getByRole('alert').textContent).toContain('0–36');
+        await user.keyboard('{Escape}');
+        expect(onset(1).getAttribute('aria-label')).toContain('duration 1/1');
+    });
+
+    it('includes the final draft in one click and navigates from results to named pitches and back', async () => {
+        const user = userEvent.setup(); render(<Harness />);
+        await user.click(screen.getByRole('button', { name: 'Write TAB' }));
+        await user.keyboard('3{ArrowRight}5{ArrowRight}7{ArrowRight}8');
+        await readPatterns(user);
+        await user.click(screen.getByText(/^Results by bar/));
+        const row = await screen.findByRole('button', { name: /Bar 1 .*Melody.*Ascending line/ });
+        await user.click(row);
+        const detail = screen.getByRole('note', { name: 'Annotation detail' });
+        expect(detail.textContent).toContain('G4 → A4 → B4 → C5');
+        expect(document.activeElement).toBe(detail);
+        expect(document.querySelectorAll('[role=gridcell][data-evidence]')).toHaveLength(4);
+        expect(screen.getByRole('button', { name: /String 1, onset 4, fret 8; C5/ })).toBeTruthy();
+        await user.keyboard('{Escape}');
+        expect(document.activeElement).toBe(row);
+        expect(document.querySelectorAll('[role=gridcell][data-evidence]')).toHaveLength(0);
+        await user.click(screen.getByRole('button', { name: /Annotations/ }));
+        expect(screen.queryByText(/^Results by bar/)).toBeNull();
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toContain('hidden');
+    });
+
     it('enters a line in one bar and undoes a combined fret and step', async () => {
         const user = userEvent.setup(); render(<Harness />);
         await user.click(screen.getByRole('button', { name: 'Write TAB' }));
@@ -113,7 +182,7 @@ describe('score-first explicit analysis workflow', () => {
     it('keeps the original first grid before analysis controls while authoring and puts later systems after them', async () => {
         const user = userEvent.setup(); render(<Harness initialState={{ ...createTabAnalysisState(), document: createEmptyTabDocument(8, 8), nextId: 8 }} />);
         const [grid] = screen.getAllByRole('grid');
-        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'More tools' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Add chord to selection' })).toBeNull();
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
         await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '5{Enter}');
@@ -200,7 +269,7 @@ describe('score-first explicit analysis workflow', () => {
         await user.click(screen.getByRole('button', { name: 'Replace TAB' }));
         expect(screen.getByRole('button', { name: 'String 1, onset 1, muted x' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'String 1, onset 2, muted x' })).toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Read TAB patterns' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Analyze TAB' }).hasAttribute('disabled')).toBe(true);
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No pitched notes.');
     });
     it('integrates notation controls and native mute input without treating mute or rest as pitch', async () => {
@@ -212,12 +281,13 @@ describe('score-first explicit analysis workflow', () => {
         await user.keyboard('{Enter}');
         expect(screen.getByRole('button', { name: 'String 1, onset 1, muted x' })).toBeTruthy();
         expect(screen.getByText('No pitched notes.')).toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Read TAB patterns' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Analyze TAB' }).hasAttribute('disabled')).toBe(true);
         await user.click(screen.getByRole('button', { name: /^Edit position/ }));
         await user.click(screen.getByRole('button', { name: 'Rest' }));
         expect(screen.getByRole('button', { name: 'String 1, onset 2, rest' })).toBeTruthy();
-        await user.click(screen.getByRole('button', { name: 'Next Duration' }));
-        expect(screen.getByRole('spinbutton', { name: 'Duration' }).getAttribute('aria-valuetext')).toBe('Whole');
+        const notation = within(screen.getByRole('group', { name: 'Position 2 notation' }));
+        await user.click(notation.getByRole('button', { name: 'Whole' }));
+        expect(notation.getByRole('button', { name: 'Whole', pressed: true })).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Bar 1 meter: unspecified' }));
         await user.click(screen.getByRole('button', { name: 'Next Time signature' }));
         expect(screen.getByRole('spinbutton', { name: 'Time signature' }).getAttribute('aria-valuetext')).toBe('2/4');
@@ -280,28 +350,26 @@ describe('score-first explicit analysis workflow', () => {
         await user.click(screen.getByRole('button', { name: 'Clear key' }));
         expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
     });
-    it('waits for the first committed fret before offering analysis and rejects an invalid edit', async () => {
+    it('analyzes the first pending fret directly and rejects an invalid edit', async () => {
         const user = userEvent.setup(); render(<Harness />);
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, empty' }));
         await user.type(screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' }), '12');
-        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
-        await user.keyboard('{Enter}');
         await readPatterns(user);
         expect(screen.getByRole('button', { name: 'String 1, onset 1, fret 12' })).toBeTruthy();
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toBe('No patterns found.');
         await user.click(screen.getByRole('button', { name: 'String 1, onset 1, fret 12' }));
         const input = screen.getByRole('textbox', { name: 'Fret for string 1, onset 1' });
         await user.clear(input); await user.type(input, '37');
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: /^(Reanalyze|Analyze) TAB$/ }).hasAttribute('disabled')).toBe(true);
         await user.keyboard('{Escape}');
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' }).hasAttribute('disabled')).toBe(false);
+        expect(screen.getByRole('button', { name: /^(Reanalyze|Analyze) TAB$/ }).hasAttribute('disabled')).toBe(false);
     });
     it('starts with one editable bar, inserts within it and undoes appending a bar', async () => {
         const user = userEvent.setup(); render(<Harness />);
         expect(screen.getByRole('region', { name: 'Tab score — bars 1–1' })).toBeTruthy();
         expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(1);
         expect(screen.queryByRole('button', { name: 'Timing' })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'More tools' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Add chord to selection' })).toBeNull();
         await user.click(screen.getByRole('button', { name: 'Insert position after onset 1' }));
         expect(within(score()).getAllByRole('button', { name: /^Onset \d+, bar 1:/ })).toHaveLength(2);
@@ -321,7 +389,7 @@ describe('score-first explicit analysis workflow', () => {
         await user.keyboard('{Delete}');
         expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(1);
         expect(within(score()).queryByText('G7')).toBeNull();
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Read TAB patterns again/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyze again/);
         await user.click(screen.getByRole('button', { name: 'Undo' }));
         expect(within(score()).getAllByRole('button', { name: /^Onset/ })).toHaveLength(3);
         expect(screen.getByRole('button', { name: 'String 1, onset 2, fret 1' })).toBeTruthy();
@@ -349,12 +417,12 @@ describe('score-first explicit analysis workflow', () => {
     });
     it('analyzes only on request, retains annotations on cursor movement and hides stale results', async () => {
         const user = userEvent.setup(); render(<Harness />); await parseInput(user);
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to read TAB patterns/);
-        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(true);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to analyze/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(false);
         expect(within(score()).queryByText('G7')).toBeNull();
         await readPatterns(user);
         expect(within(score()).getByRole('button', { name: 'G7, chord annotation' })).toBeTruthy();
-        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(true);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).classList.contains('sr-only')).toBe(false);
         await user.click(onset(2));
         expect(within(score()).getByRole('button', { name: 'G7, chord annotation' })).toBeTruthy();
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
@@ -364,7 +432,7 @@ describe('score-first explicit analysis workflow', () => {
         expect(within(score()).queryByText('G7')).toBeNull();
         const notice = screen.getByRole('status', { name: 'Analysis status' });
         expect(notice.classList.contains('sr-only')).toBe(false);
-        expect(notice.textContent).toMatch(/Read TAB patterns again/);
+        expect(notice.textContent).toMatch(/Analyze again/);
         await readPatterns(user);
         expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyzed whole score/);
     });
@@ -382,7 +450,7 @@ describe('score-first explicit analysis workflow', () => {
         expect(within(score()).queryByText('V–I motion')).toBeNull();
         await user.click(screen.getByText('Context', { exact: true }));
         await user.click(screen.getByRole('button', { name: 'Set a key' }));
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Read TAB patterns again/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Analyze again/);
         await readPatterns(user);
         expect(within(score()).getByText('V–I motion')).toBeTruthy();
     });
@@ -420,7 +488,7 @@ describe('score-first explicit analysis workflow', () => {
         await waitFor(() => expect((editor() as HTMLTextAreaElement).value).toBe(source));
         await user.click(screen.getByRole('button', { name: 'Import tab' }));
         expect(screen.getByText(/study.txt/)).toBeTruthy();
-        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to read TAB patterns/);
+        expect(screen.getByRole('status', { name: 'Analysis status' }).textContent).toMatch(/Ready to analyze/);
     });
     it('rejects unsupported formats before reading or replacing the score', () => {
         render(<Harness />); const file = textFile('score.gp', async () => source); chooseFile(file);
@@ -506,13 +574,13 @@ describe('project replacement', () => {
         const user = userEvent.setup();
         render(<Harness />);
         await parseInput(user);
-        await user.click(screen.getByRole('button', { name: 'Analyze' }));
+        await user.click(screen.getByRole('button', { name: 'More tools' }));
         await user.click(screen.getByRole('button', { name: 'Read with my chords' }));
         expect(screen.getByRole('region', { name: 'Supplied chord progression' })).toBeTruthy();
         await parseInput(user);
         await user.click(screen.getByRole('button', { name: 'Replace TAB' }));
         expect(screen.queryByRole('region', { name: 'Supplied chord progression' })).toBeNull();
-        expect(screen.getByRole('button', { name: 'Analyze' }).getAttribute('aria-expanded')).toBe('false');
+        expect(screen.getByRole('button', { name: 'More tools' }).getAttribute('aria-expanded')).toBe('false');
     });
 
 });

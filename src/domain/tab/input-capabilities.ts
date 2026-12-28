@@ -1,4 +1,4 @@
-import type { TabDocument, TabFraction, TabMeter, TabMoment, TabNote } from './types';
+import type { TabDocument, TabFraction, TabMeter, TabMoment, TabNote, TabSelection } from './types';
 
 const validString = (string: number) => Number.isInteger(string) && string >= 0 && string < 6;
 const equalFraction = (left: TabFraction | undefined, right: TabFraction | undefined) => left?.numerator === right?.numerator && left?.denominator === right?.denominator;
@@ -95,17 +95,40 @@ export function setTabBeatOffset(document: TabDocument, momentId: string, value:
     });
 }
 
-export function setTabDuration(document: TabDocument, momentId: string, string: number, value: TabFraction | undefined): TabDocument {
-    if (!validString(string)) return document;
-    const duration = value && normalizeTabFraction(value);
-    if (value && !duration) return document;
-    const apply = <T extends { duration?: TabFraction }>(entry: T): T => {
-        if (equalFraction(entry.duration, duration || undefined)) return entry;
+function withDuration(duration: TabFraction | undefined) {
+    return <T extends { duration?: TabFraction }>(entry: T): T => {
+        if (equalFraction(entry.duration, duration)) return entry;
         const changed = { ...entry };
         if (duration) changed.duration = duration;
         else delete changed.duration;
         return changed;
     };
+}
+
+/** One pass over the selected events. Duration-only changes cannot invalidate links. */
+export function setTabRangeDuration(document: TabDocument, { start, end }: TabSelection, value: TabFraction | undefined): TabDocument {
+    const duration = value && normalizeTabFraction(value);
+    if (duration === null || !document.moments[start] || !document.moments[end] || start > end) return document;
+    const apply = withDuration(duration);
+    let moments: TabMoment[] | undefined;
+    for (let i = start; i <= end; i++) {
+        const moment = document.moments[i];
+        const rest = moment.rest && apply(moment.rest);
+        const notes = moment.notes.map(apply);
+        const sustains = moment.sustains?.map(apply);
+        if (rest === moment.rest && notes.every((note, index) => note === moment.notes[index])
+            && !sustains?.some((item, index) => item !== moment.sustains![index])) continue;
+        moments ??= [...document.moments];
+        moments[i] = { ...moment, notes, ...(rest && { rest }), ...(sustains && { sustains }) };
+    }
+    return moments ? { ...document, format: 'authored', moments } : document;
+}
+
+export function setTabDuration(document: TabDocument, momentId: string, string: number, value: TabFraction | undefined): TabDocument {
+    if (!validString(string)) return document;
+    const duration = value && normalizeTabFraction(value);
+    if (duration === null) return document;
+    const apply = withDuration(duration);
     return updateMoment(document, momentId, moment => {
         if (moment.rest) {
             const rest = apply(moment.rest);

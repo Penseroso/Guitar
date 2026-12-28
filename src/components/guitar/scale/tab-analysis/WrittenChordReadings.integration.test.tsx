@@ -45,7 +45,7 @@ const readings = () => screen.getByText('Chord readings');
 const choices = () => within(screen.getByRole('list', { name: 'Formula alternatives' })).getAllByRole('button');
 const nextPoint = () => screen.getByRole('button', { name: 'Next across-bars time point' });
 function showTimingTools() {
-    const analyze = screen.getByRole('button', { name: 'Analyze' });
+    const analyze = screen.getByRole('button', { name: 'More tools' });
     if (analyze.getAttribute('aria-expanded') === 'false') fireEvent.click(analyze);
     const timing = screen.getByRole('button', { name: 'Timing' });
     if (timing.getAttribute('aria-expanded') === 'false') fireEvent.click(timing);
@@ -65,7 +65,7 @@ describe('Across-only written chord readings lifecycle', () => {
         expect(screen.getByText('Key reference · C major')).toBeTruthy();
         fireEvent.click(choices()[0]); expect(screen.getByLabelText('Hypothetical chord')).toBeTruthy(); expect(state()).toEqual(before);
         fireEvent.click(screen.getByRole('button', { name: 'This bar' })); expect(screen.queryByText('Chord readings')).toBeNull(); expect(state()).toEqual(before);
-        expect(screen.getByRole('button', { name: 'Read TAB patterns' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Analyze TAB' })).toBeTruthy();
     });
 
     it.each(['Change reference key', 'Change reference scale'])('closes only readings on %s while preserving report, cursor and page', label => {

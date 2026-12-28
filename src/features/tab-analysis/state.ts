@@ -4,7 +4,7 @@ import {
     TAB_TUNINGS,
     type TabAnalysisContext, type TabDiagnostic, type TabDocument, type TabMoment, type TabParseResult, type TabSelection, type TabFraction, type TabMeter,
 } from '@/domain/tab/types';
-import { setTabBeatOffset, setTabDuration, setTabMeter, setTabMute, setTabRest, setTabSustain } from '@/domain/tab/input-capabilities';
+import { normalizeTabFraction, setTabBeatOffset, setTabDuration, setTabMeter, setTabMute, setTabRangeDuration, setTabRest, setTabSustain } from '@/domain/tab/input-capabilities';
 import { appendTabMeasures, createEmptyTabDocument, deleteTabMoment, deleteTabMoments, insertTabMoment, joinTabMeasure, pasteTabMoments, retuneTabDocument, setTabFret, splitTabMeasure } from '@/domain/tab/editing';
 import { analyzeTabSelection, type TabSelectionAnalysis } from '@/domain/tab/analysis';
 import { prepareSuppliedChord, type SuppliedTabChord } from '@/domain/tab/supplied-harmony';
@@ -35,6 +35,8 @@ type ExampleDraftChange = { before: TabSourceDraft; after: TabSourceDraft };
 type TabHistoryEntry = TabEditSnapshot & { draftChange?: ExampleDraftChange };
 
 export interface TabAnalysisState extends TabEditSnapshot {
+    /** Session-only input preference, independent of score history and project files. */
+    entryDuration?: TabFraction;
     libraryEntry: LibraryEntry | null;
     projectFileName: string;
     source: string;
@@ -68,6 +70,7 @@ export type TabAnalysisAction =
     | { type: 'set-meter'; meter: TabMeter | undefined }
     | { type: 'set-beat-offset'; momentId: string; offset: TabFraction | undefined }
     | { type: 'set-duration'; momentId: string; string: number; duration: TabFraction | undefined }
+    | { type: 'choose-duration'; duration?: TabFraction; input?: TabActiveCell & { fret: number } }
     | { type: 'set-rest'; momentId: string; enabled: boolean }
     | { type: 'set-mute' | 'set-sustain'; momentId: string; string: number; enabled: boolean }
     | { type: 'insert-moment'; afterId: string; input?: { string: number; fret: number | 'x' | null } }
@@ -225,15 +228,36 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             const change = action.type === 'load-example' ? { before: { source: state.source, sourceName: state.sourceName }, after: draft } : undefined;
             return {
                 ...commit(state, { document, documentName: draft.sourceName, ...draft, libraryEntry: null, projectFileName: '',
-                    scoreId: nextId, originsRevision: nextId, suppliedHarmony,
+                    scoreId: nextId, originsRevision: nextId, suppliedHarmony, entryDuration: undefined,
                     selection: { start: 0, end: 0 }, activeCell: { momentId: first.id, string: 0 },
                     analyzedSource: imported.source, editorOpen: false, nextId: nextId + 1 + suppliedHarmony.length }, change), diagnostics,
             };
         }
         case 'set-fret': {
             if (!state.document) return state;
-            const document = setTabFret(state.document, action.momentId, action.string, action.fret, `edit-note-${state.nextId}`);
+            const document = setTabFret(state.document, action.momentId, action.string, action.fret, `edit-note-${state.nextId}`, state.entryDuration);
             return document === state.document ? state : commit(state, { document, analyzedSource: null, nextId: state.nextId + 1 });
+        }
+        case 'choose-duration': {
+            const { document, selection } = state;
+            const entryDuration = action.duration && normalizeTabFraction(action.duration);
+            if (!document || entryDuration === null) return state;
+            let score = document;
+            let nextId = state.nextId;
+            if (action.input) {
+                const { momentId, string, fret } = action.input;
+                if (!Number.isInteger(fret) || fret < 0 || fret > 36) return state;
+                score = setTabFret(document, momentId, string, fret, `edit-note-${nextId}`, entryDuration);
+                if (score !== document) nextId++;
+                else if (!document.moments.find(m => m.id === momentId)?.notes.some(n => n.string === string && n.fret === fret)) return state;
+            }
+            const cell = action.input ?? state.activeCell;
+            const edited = selection && selection.start !== selection.end
+                ? setTabRangeDuration(score, selection, entryDuration)
+                : cell ? setTabDuration(score, cell.momentId, cell.string, entryDuration) : score;
+            if (edited !== document) return commit(state, { document: edited, analyzedSource: null, entryDuration, nextId });
+            if (entryDuration?.numerator === state.entryDuration?.numerator && entryDuration?.denominator === state.entryDuration?.denominator) return state;
+            return { ...state, entryDuration };
         }
         case 'set-meter':
         case 'set-beat-offset':
@@ -260,7 +284,7 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
                 const { string, fret } = action.input;
                 if (!Number.isInteger(string) || string < 0 || string >= 6) return state;
                 edited = fret === 'x' ? setTabMute(edited, action.afterId, string, true)
-                    : setTabFret(edited, action.afterId, string, fret, `edit-note-${nextId++}`);
+                    : setTabFret(edited, action.afterId, string, fret, `edit-note-${nextId++}`, state.entryDuration);
                 if (edited === state.document && typeof fret === 'number') {
                     const current = edited.moments.find(moment => moment.id === action.afterId);
                     if (!current?.notes.some(note => note.string === string && note.fret === fret)) return state;
@@ -370,7 +394,7 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
             const restoreDraft = expected?.source === state.source && expected.sourceName === state.sourceName;
             const draft = restoreDraft ? (undo ? draftChange?.before : draftChange?.after) : undefined;
             const inverse = snapshot(state, restoreDraft ? draftChange : undefined);
-            return { ...state, ...score, ...draft, ...(score.scoreId !== state.scoreId && { libraryEntry: null, projectFileName: '' }),
+            return { ...state, ...score, ...draft, ...(score.scoreId !== state.scoreId && { libraryEntry: null, projectFileName: '', entryDuration: undefined }),
                 reading: score.document === state.document ? state.reading : { ...state.reading, ids: [] },
                 diagnostics: [], context: { ...state.context, chord: null }, analysisStatus: state.analysis ? 'stale' : 'idle',
                 past: undo ? state.past.slice(0, -1) : [...state.past, inverse].slice(-100),

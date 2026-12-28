@@ -28,7 +28,7 @@ export function formatScoreAnnotationNames(names: string[]) {
 }
 
 function candidateDetail(candidates: TabChordCandidate[]) {
-    return candidates.map(candidate => `${candidate.name}${candidate.omitted.length ? ` (missing ${candidate.omitted.join(', ')})` : ''}${candidate.added.length ? ` (added pitch classes ${candidate.added.join(', ')})` : ''}`).join('; ');
+    return candidates.map(candidate => `${candidate.name}${candidate.omitted.length ? ` (missing ${candidate.omitted.join(', ')})` : ''}${candidate.added.length ? ` (added pitch classes ${candidate.added.join(', ')})` : ''}`).join(' or ');
 }
 
 /** Build compact score labels without choosing an ambiguous chord, scale or key. */
@@ -40,7 +40,7 @@ export function buildTabScoreAnnotations(
     const momentsByIndex = new Map(analysis.moments.map(moment => [moment.index, moment]));
     const add = (kind: TabScoreAnnotation['kind'], start: number, end: number, label: string,
         detail: string, source: TabScoreAnnotation['source'], placement: TabScoreAnnotation['placement'],
-        evidence: Pick<TabScoreAnnotation, 'evidenceNoteIds' | 'melodicSteps' | 'chordChoices'> = {}) => {
+        evidence: Pick<TabScoreAnnotation, 'melodicSteps' | 'chordChoices'> & { evidenceNoteIds: readonly string[] }) => {
         const first = momentsByIndex.get(start), last = momentsByIndex.get(end);
         if (!first || !last) return;
         annotations.push({ id: `${kind}:${first.id}:${last.id}:${label}`, kind, start, end,
@@ -55,25 +55,28 @@ export function buildTabScoreAnnotations(
         [...new Set(notes.map(note => formatAccidentals(note.name.replace(/-?\d+$/, ''))))].join(' · ');
     const contextualCandidate = createTabCandidateFormatter(context.frame);
     const writableCandidate = createTabCandidateFormatter(context.frame, 'chord-label');
+    const romanDetail = (readings: ReturnType<typeof contextualCandidate>[]) =>
+        `${readings.map(candidate => `${candidate.name} → ${candidate.roman}`).join(' or ')} · Supplied key ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode}`;
 
     for (const moment of analysis.moments) {
         if (moment.kind !== 'chord' || !moment.candidates.length) continue;
+        const evidenceNoteIds = moment.notes.map(note => note.id);
         const exact = moment.candidates.filter(candidate => candidate.match === 'exact');
         if (!exact.length) {
             add('chord', moment.index, moment.index, 'Chord candidate',
-                `No complete chord formula matches these simultaneous notes. Registry alternatives: ${candidateDetail(moment.candidates.map(contextualCandidate))}.`, 'candidate', 'above');
+                `No complete match. Possible readings include ${candidateDetail(moment.candidates.map(contextualCandidate))}.`, 'candidate', 'above', { evidenceNoteIds });
             continue;
         }
         const source = exact.length === 1 ? 'observed' : 'candidate';
         const choices = exact.map(writableCandidate);
         add('chord', moment.index, moment.index, formatScoreAnnotationNames(choices.map(candidate => candidate.name)),
-            `${choices.length === 1 ? 'Complete chord-formula match' : 'Alternative complete chord-formula matches'} for these simultaneous notes: ${candidateDetail(choices)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: choices });
+            `These simultaneous notes match ${candidateDetail(choices)}. The ensemble bass and harmonic function are unknown.`, source, 'above', { chordChoices: choices, evidenceNoteIds });
         // Avoid presenting a partial set of Roman alternatives as a resolved reading.
         const readings = context.frame ? exact.map(contextualCandidate) : [];
         if (readings.length && readings.every(candidate => candidate.roman !== null)) {
             const romans = [...new Set(readings.map(candidate => candidate.roman!))];
             add('roman', moment.index, moment.index, formatScoreAnnotationNames(romans),
-                `Conditional on the supplied ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode} key; no key or function is inferred.`, source, 'below');
+                `${romanDetail(readings)}. The numeral shows the chord's position in your key.`, source, 'below', { evidenceNoteIds });
         }
     }
 
@@ -84,7 +87,8 @@ export function buildTabScoreAnnotations(
             const outside = analysis.notes.filter(note => note.inScale === false).length;
             add('scale', nonempty[0].index, nonempty.at(-1)!.index,
                 `${formatAccidentals(getKeyName(scale.tonic))} ${getScalePresentationName(scale.name)} · reference`,
-                `Supplied reference scale, not an inferred key or scale region. ${outside ? `${outside} note occurrence${outside === 1 ? '' : 's'} outside the reference collection.` : 'All observed notes belong to the reference collection.'}`, 'reference', 'above');
+                `${outside ? `${outside} note occurrence${outside === 1 ? '' : 's'} outside the reference collection.` : 'All observed notes belong to the reference collection.'} This scale checks note membership. Roman numerals use the key you set separately.`,
+                'reference', 'above', { evidenceNoteIds: analysis.notes.map(note => note.id) });
         }
     }
 
@@ -114,8 +118,10 @@ export function buildTabScoreAnnotations(
     for (const run of analysis.melodicRuns) {
         // A specific repeated pattern explains a mixed run better than another generic span.
         if (run.contour === 'mixed' && analysis.repeatedPatterns.some(pattern => pattern.occurrences.some(occurrence => occurrence.start >= run.start && occurrence.end <= run.end))) continue;
+        const sequence = notesInSpan(run.start, run.end).map(note => note.name);
+        const preview = sequence.slice(0, 12).join(' → ');
         add('melody', run.start, run.end, contourLabels[run.contour],
-            `Positions ${run.start + 1}–${run.end + 1}`, 'observed', 'below',
+            sequence.length > 12 ? `${preview} · +${sequence.length - 12} more notes` : preview, 'observed', 'below',
             { evidenceNoteIds: run.noteIds, melodicSteps: run.intervals });
     }
     // Keep the score readable; the full ranked pattern set stays in the analysis snapshot.
@@ -140,25 +146,28 @@ export function buildTabScoreAnnotations(
         const candidates = arpeggio.candidates.map(contextualCandidate);
         const notes = notesInSpan(arpeggio.start, arpeggio.end);
         add('arpeggio', arpeggio.start, arpeggio.end, `${formatScoreAnnotationNames(candidates.map(candidate => candidate.name))} arpeggio?`,
-            pitchCollection(notes), 'candidate', 'above', { evidenceNoteIds: notes.map(note => note.id) });
+            `${pitchCollection(notes)} · Played one at a time, these notes could outline ${candidateDetail(candidates)}. The accompaniment is unknown.`,
+            'candidate', 'above', { evidenceNoteIds: notes.map(note => note.id) });
     }
     for (const span of analysis.harmonicSpans) {
         if (span.basis !== 'whole-bar-collection') continue;
         const candidates = span.candidates.map(contextualCandidate);
         const notes = notesInSpan(span.start, span.end);
         const evidence = { evidenceNoteIds: notes.map(note => note.id) };
-        if (candidates.every(candidate => candidate.match === 'incomplete')) {
+        const missingFifth = candidates.every(candidate => candidate.match === 'incomplete');
+        if (missingFifth) {
             add('arpeggio', span.start, span.end, `${formatScoreAnnotationNames(candidates.map(candidate => candidate.name))} (no 5)?`,
-                `Whole bar as one chord · ${pitchCollection(notes)}`, 'candidate', 'above', evidence);
+                `${pitchCollection(notes)} · Grouping the whole bar suggests ${candidates.map(candidate => candidate.name).join(' or ')}. The fifth is missing from the TAB.`, 'candidate', 'above', evidence);
         }
         if (candidates.every(candidate => candidate.roman !== null)) {
             add('roman', span.start, span.end, `${formatScoreAnnotationNames([...new Set(candidates.map(candidate => candidate.roman!))])}?`,
-                `Whole bar as one chord · ${candidateDetail(candidates)} · Supplied key ${formatAccidentals(context.frame!.tonic)} ${context.frame!.mode}`, 'candidate', 'below', evidence);
+                `${romanDetail(candidates)}. This assumes the whole bar outlines one chord.${missingFifth ? ' The fifth is missing.' : ''}`, 'candidate', 'below', evidence);
         }
     }
     for (const progression of analysis.progressionReadings) {
+        // The observer requires adjacent spans, each a simultaneous chord or a complete single-note bar.
         add('progression', progression.start, progression.end, progression.label,
-            progression.evidence, progression.source, 'below');
+            progression.evidence, progression.source, 'below', { evidenceNoteIds: notesInSpan(progression.start, progression.end).map(note => note.id) });
     }
     return annotations;
 }

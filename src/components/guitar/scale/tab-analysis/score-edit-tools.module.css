@@ -3,11 +3,19 @@
     align-items: center;
     flex-wrap: wrap;
 }
-.tools {
+.dock {
     position: sticky;
     top: 0;
     z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0 16px;
     background: var(--workspace-panel);
+    border-top: 1px solid var(--workspace-border);
+}
+.tools {
     padding: 3px 0;
     column-gap: 14px;
     font-size: 13px;
@@ -43,6 +51,21 @@
 .choices button { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .feedback { overflow-wrap: anywhere; color: #e6c896; }
 .feedback:empty { display: none; }
+.rhythm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    font-size: 13px;
+    color: var(--workspace-muted);
+}
+.rhythm > span { min-width: 116px; overflow-wrap: anywhere; }
+.rhythm strong { color: #eee; font-weight: 500; }
+@media (max-width: 640px) {
+    .rhythm { font-size: 12px; gap: 0; width: 100%; justify-content: space-between; }
+    .rhythm > span { min-width: 0; flex: 1 1 52px; }
+    .tools { width: 100%; }
+}
 .inputError {
     position: fixed;
     z-index: 20;
@@ -61,6 +84,6 @@
     .tools button { padding-inline: 3px; gap: 4px; }
     .tools { font-size: 12px; }
 }
-@media (max-height: 540px) {
-    .tools { position: static; }
+@media (max-height: 600px) {
+    .dock { position: static; }
 }

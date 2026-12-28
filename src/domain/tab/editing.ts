@@ -1,5 +1,5 @@
-import { TAB_TUNINGS, type TabDocument, type TabMoment } from './types';
-import { sanitizeTabLinks } from './input-capabilities';
+import { TAB_TUNINGS, type TabDocument, type TabFraction, type TabMoment } from './types';
+import { normalizeTabFraction, sanitizeTabLinks } from './input-capabilities';
 export { setTabMeter, setTabBeatOffset, setTabDuration, setTabRest, setTabMute, setTabSustain, canSustainFromPrevious } from './input-capabilities';
 
 export const MAX_EDITABLE_TAB_MOMENTS = 1_024;
@@ -25,7 +25,7 @@ function replaceMoments(document: TabDocument, moments: TabMoment[], invalidated
 }
 
 /** Invalid input and no-op edits return the original document without losing its provenance. */
-export function setTabFret(document: TabDocument, momentId: string, string: number, fret: number | null, noteId: string): TabDocument {
+export function setTabFret(document: TabDocument, momentId: string, string: number, fret: number | null, noteId: string, entryDuration?: TabFraction): TabDocument {
     if (!Number.isInteger(string) || string < 0 || string >= 6) return document;
     if (fret !== null && (!Number.isInteger(fret) || fret < 0 || fret > 36)) return document;
     const index = document.moments.findIndex(moment => moment.id === momentId);
@@ -40,8 +40,10 @@ export function setTabFret(document: TabDocument, momentId: string, string: numb
     if (!Number.isInteger(midi) || midi < 0 || midi > 127) return document;
     if (fret !== null && !old && document.moments.some(item => item.notes.some(note => note.id === noteId))) return document;
     const notes = moment.notes.filter(note => note.string !== string);
+    // Correcting a fret leaves even an unknown duration untouched.
+    const duration = old ? old.duration : entryDuration && normalizeTabFraction(entryDuration);
     if (fret !== null) notes.push({ id: old?.id ?? noteId, string, fret, midi, pitchClass: midi % 12, source: null,
-        ...(old?.duration ? { duration: old.duration } : {}) });
+        ...(duration ? { duration } : {}) });
     notes.sort((a, b) => a.string - b.string);
     const changed = { ...moment, notes };
     const mutes = moment.mutes?.filter(mute => mute.string !== string);

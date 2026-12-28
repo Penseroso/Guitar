@@ -7,6 +7,7 @@ import { parseAsciiTab } from '@/domain/tab/ascii';
 import type { TabDocument } from '@/domain/tab/types';
 import { createTabAnalysisState, reduceTabAnalysis } from '@/features/tab-analysis/state';
 import { TabMeasureEditor, TabNotationEditor } from './TabNotationEditor';
+import { DurationChoices, durationLabel, durationShortcut } from './DurationChoices';
 
 afterEach(cleanup);
 function fixture(): TabDocument {
@@ -31,38 +32,88 @@ function Harness({ initial = fixture() }: { initial?: TabDocument }) {
     </>;
 }
 const documentState = () => JSON.parse(screen.getByTestId('document').textContent!) as TabDocument;
-const choose = (label: string, index: number) => {
-    const picker = screen.getByRole('spinbutton', { name: label });
+const chooseMeter = (index: number) => {
+    const picker = screen.getByRole('spinbutton', { name: 'Time signature' });
     fireEvent.keyDown(picker, { key: 'Home' });
     for (let step = 0; step < index; step++) fireEvent.keyDown(picker, { key: 'ArrowRight' });
 };
 
 describe('optional TAB notation input through the real reducer', () => {
+    it('maps shortcuts to written quarter-note fractions and keeps non-duration keys available', () => {
+        expect([...'wHqEsTdR'].map(durationShortcut)).toEqual([
+            { numerator: 4, denominator: 1 }, { numerator: 2, denominator: 1 },
+            { numerator: 1, denominator: 1 }, { numerator: 1, denominator: 2 },
+            { numerator: 1, denominator: 4 }, { numerator: 1, denominator: 8 },
+            { numerator: 3, denominator: 2 }, { numerator: 1, denominator: 3 },
+        ]);
+        expect(durationShortcut('u')).toBeNull();
+        expect(durationShortcut('x')).toBeUndefined();
+        expect(durationShortcut('1')).toBeUndefined();
+        expect(durationLabel(durationShortcut('e'))).toBe('1/8');
+        expect(durationLabel(null)).toBe('Mixed');
+        expect(durationLabel()).toBe('?');
+    });
+
+    it('shows six direct choices in compact mode and no false selection for custom durations', async () => {
+        const user = userEvent.setup();
+        const changes: unknown[] = [];
+        render(<DurationChoices compact value={{ numerator: 2, denominator: 7 }} onChange={value => changes.push(value)} />);
+        expect(screen.getAllByRole('button')).toHaveLength(6);
+        expect(screen.queryByRole('button', { pressed: true })).toBeNull();
+        await user.tab();
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Unknown' }));
+        await user.keyboard('{End}{ArrowLeft}');
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Eighth' }));
+        expect(changes).toEqual([]);
+        await user.keyboard('{Enter}');
+        expect(changes).toEqual([{ numerator: 1, denominator: 2 }]);
+    });
+
+    it('accepts a suggested start only by request and protects the manual draft', async () => {
+        const user = userEvent.setup();
+        const initial = fixture();
+        initial.moments[0].notes.forEach(note => { note.duration = { numerator: 1, denominator: 2 }; });
+        render(<Harness initial={initial} />);
+        await user.click(screen.getByRole('button', { name: 'Position 2' }));
+        const suggestion = { name: 'Use suggested start · 1/2' };
+        expect(screen.getByRole('button', suggestion)).toBeTruthy();
+        expect(documentState().moments[1].beatOffset).toBeUndefined();
+        await user.type(screen.getByRole('textbox', { name: 'Start numerator' }), '3');
+        expect(screen.queryByRole('button', suggestion)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Cancel start input' }));
+        await user.click(screen.getByRole('button', suggestion));
+        expect(documentState().moments[1].beatOffset).toEqual({ numerator: 1, denominator: 2 });
+        expect(screen.queryByRole('button', suggestion)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Undo' }));
+        expect(documentState().moments[1].beatOffset).toBeUndefined();
+        expect(screen.getByRole('button', suggestion)).toBeTruthy();
+    });
+
     it('stores and resets meter without inventing duration, offsets, or measured timing', () => {
         render(<Harness />);
         expect(screen.getByRole('spinbutton', { name: 'Time signature' }).getAttribute('aria-valuetext')).toBe('Unspecified');
-        expect(screen.getByRole('spinbutton', { name: 'Duration' }).getAttribute('aria-valuetext')).toBe('Unknown');
-        choose('Time signature', 5);
+        expect(screen.getByRole('button', { name: 'Unknown', pressed: true })).toBeTruthy();
+        chooseMeter(5);
         expect(documentState().meter).toEqual({ numerator: 6, denominator: 8 });
-        choose('Time signature', 3);
+        chooseMeter(3);
         const written = documentState();
         expect(written.meter).toEqual({ numerator: 4, denominator: 4 });
         expect(written.timing).toBe('order-only');
         expect(written.moments.every(moment => !moment.beatOffset && moment.notes.every(note => !note.duration))).toBe(true);
-        choose('Time signature', 0);
+        chooseMeter(0);
         expect(documentState().meter).toBeUndefined();
     });
 
     it('sets independent durations for chord notes and clears only the selected duration', async () => {
         const user = userEvent.setup(); render(<Harness />);
-        choose('Duration', 5);
+        await user.click(screen.getByRole('button', { name: 'Eighth' }));
         await user.click(screen.getByRole('button', { name: 'Second string' }));
-        choose('Duration', 2);
+        await user.click(screen.getByRole('button', { name: 'Half' }));
         const notes = documentState().moments[0].notes;
         expect(notes.find(note => note.string === 0)?.duration).toEqual({ numerator: 1, denominator: 2 });
         expect(notes.find(note => note.string === 1)?.duration).toEqual({ numerator: 2, denominator: 1 });
         expect(notes).toHaveLength(2);
-        choose('Duration', 0);
+        await user.click(screen.getByRole('button', { name: 'Unknown' }));
         expect(documentState().moments[0].notes.find(note => note.string === 1)?.duration).toBeUndefined();
         expect(documentState().moments[0].notes.find(note => note.string === 0)?.duration).toEqual({ numerator: 1, denominator: 2 });
     });
@@ -77,7 +128,7 @@ describe('optional TAB notation input through the real reducer', () => {
         await user.click(screen.getByRole('button', { name: 'Set start' }));
         expect(documentState().moments[0].beatOffset).toEqual({ numerator: 3, denominator: 2 });
         expect((screen.getByRole('textbox', { name: 'Start numerator' }) as HTMLInputElement).value).toBe('3');
-        choose('Time signature', 5);
+        chooseMeter(5);
         expect(documentState().moments[0].beatOffset).toEqual({ numerator: 3, denominator: 2 });
         await user.click(screen.getByRole('button', { name: 'Clear start' }));
         expect(documentState().moments[0].beatOffset).toBeUndefined();
@@ -90,16 +141,16 @@ describe('optional TAB notation input through the real reducer', () => {
         expect(documentState().moments[0].notes).toHaveLength(0);
         expect(documentState().moments[0].rest).toEqual({});
         expect(screen.getByRole('button', { name: 'Rest' }).getAttribute('aria-pressed')).toBe('true');
-        choose('Duration', 4);
+        await user.click(screen.getByRole('button', { name: 'Quarter' }));
         expect(documentState().moments[0].rest).toEqual({ duration: { numerator: 1, denominator: 1 } });
         await user.click(screen.getByRole('button', { name: 'Undo' }));
-        expect(documentState().moments[0].rest?.duration).toEqual({ numerator: 3, denominator: 2 });
+        expect(documentState().moments[0].rest?.duration).toBeUndefined();
         await user.click(screen.getByRole('button', { name: 'Redo' }));
         expect(documentState().moments[0].rest?.duration).toEqual({ numerator: 1, denominator: 1 });
         await user.click(screen.getByRole('button', { name: 'Rest' }));
         expect(documentState().moments[0].rest).toBeUndefined();
         expect(documentState().moments[0].notes).toHaveLength(0);
-        expect(screen.queryByRole('spinbutton', { name: 'Duration' })).toBeNull();
+        expect(screen.queryByRole('toolbar', { name: 'Duration' })).toBeNull();
     });
 
     it('marks only the chosen string muted and does not give a mute a rest duration', async () => {
@@ -108,7 +159,7 @@ describe('optional TAB notation input through the real reducer', () => {
         expect(documentState().moments[0].mutes).toEqual([{ string: 0 }]);
         expect(documentState().moments[0].notes.map(note => note.string)).toEqual([1]);
         expect(documentState().moments[0].rest).toBeUndefined();
-        expect(screen.queryByRole('spinbutton', { name: 'Duration' })).toBeNull();
+        expect(screen.queryByRole('toolbar', { name: 'Duration' })).toBeNull();
         await user.click(screen.getByRole('button', { name: 'Mute x' }));
         expect(documentState().moments[0].mutes).toBeUndefined();
         expect(documentState().moments[0].notes.map(note => note.string)).toEqual([1]);
@@ -123,7 +174,7 @@ describe('optional TAB notation input through the real reducer', () => {
         await user.click(screen.getByRole('button', { name: 'Tie previous' }));
         expect(documentState().moments[1].notes).toHaveLength(0);
         expect(documentState().moments[1].sustains).toEqual([{ noteId: origin.id }]);
-        choose('Duration', 2);
+        await user.click(screen.getByRole('button', { name: 'Half' }));
         expect(documentState().moments[1].sustains).toEqual([{ noteId: origin.id, duration: { numerator: 2, denominator: 1 } }]);
         expect(documentState().moments[0].notes.find(note => note.id === origin.id)?.duration).toBeUndefined();
         await user.click(screen.getByRole('button', { name: 'Position 3' }));
@@ -151,7 +202,7 @@ describe('optional TAB notation input through the real reducer', () => {
         const user = userEvent.setup(); render(<Harness />);
         await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
         expect(screen.getByTestId('analysis-status').textContent).toBe('fresh');
-        choose('Duration', 5);
+        await user.click(screen.getByRole('button', { name: 'Eighth' }));
         expect(screen.getByTestId('analysis-status').textContent).toBe('stale');
         await user.click(screen.getByRole('button', { name: 'Read TAB patterns' }));
         expect(screen.getByTestId('analysis-status').textContent).toBe('fresh');

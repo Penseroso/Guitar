@@ -37,7 +37,7 @@ export function ScoreEditTools({ moment, string, count, continuous, toggleContin
                 <Plus size={16} aria-hidden />Next note
             </button>
             <button type="button" ref={trigger} data-position-trigger aria-controls={editorId} aria-expanded={editing}
-                aria-label={`Edit position ${position}, bar ${moment.measure}, string ${string + 1}`} onClick={onNotation}>
+                aria-label={`Edit position ${position}, bar ${moment.measure}, string ${string + 1}${count > 1 ? `, rhythm for ${count} positions` : ''}`} onClick={onNotation}>
                 <Music2 size={15} aria-hidden />Note &amp; rhythm
             </button>
         </div>

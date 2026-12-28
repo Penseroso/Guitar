@@ -1,4 +1,29 @@
 .score { max-width: 100%; min-width: 0; margin-top: 12px; }
+.analysisBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; margin-bottom: 12px; }
+.summary { min-width: 0; }
+.summary:has(details[open]) { flex: 1 0 100%; }
+.results { font-size: 13px; color: var(--workspace-muted); }
+.results summary { cursor: pointer; padding: 11px 4px; min-height: 44px; }
+.results summary:hover, .results summary:focus-visible { color: #fff; }
+.results ol { list-style: none; padding: 0; margin: 8px 0 0; max-height: 40dvh; overflow-y: auto; }
+.results button {
+    display: grid;
+    grid-template-columns: minmax(90px, 1fr) minmax(80px, 1fr) minmax(0, 3fr);
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 4px;
+    background: none;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: inherit;
+    border: 0;
+    border-top: 1px solid var(--workspace-border);
+}
+.results strong { color: #f4f4f5; font-weight: 550; }
+.results button:is(:hover, [aria-pressed="true"]) strong { text-decoration: underline; text-underline-offset: 4px; }
+.score .results button:focus-visible { outline-offset: -2px; }
 .score[data-melody-mode="true"] [inert] { opacity: .45; }
 .score[data-melody-mode="true"] [data-tab-edit-hint] { visibility: hidden; }
 .system { position: relative; max-width: 100%; min-width: 0; margin-bottom: 16px; }
@@ -80,6 +105,8 @@
 .onsetDot { width: 4px; height: 4px; border-radius: 50%; background: #777; }
 .header:hover .onsetDot { background: #eee; }
 .header[aria-pressed="true"] .onsetDot { width: 18px; height: 2px; border-radius: 1px; background: #f4f4f5; }
+.duration { font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.header[aria-pressed="true"] .duration { color: #fff; }
 .stringLabel { display: grid; place-items: center; min-height: 44px; font: 500 14px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
 .grid, .row { position: relative; }
 .row::before { content: ''; position: absolute; left: 44px; right: 0; top: 50%; height: 1px; background: rgb(255 255 255 / 35%); z-index: 1; pointer-events: none; }
@@ -103,7 +130,7 @@
 .score[data-melody-mode="true"] .cellButton:disabled { opacity: .48; }
 .cell[data-melody-picked="true"] .fret { border-radius: 4px; background: #eee; color: #0a0a0a; font-weight: 700; }
 .cell:hover { background-color: rgb(255 255 255 / 7%); }
-.cellButton, .editor, .header, .annotation { scroll-margin-block-start: 150px; }
+.cellButton, .editor, .header, .annotation { scroll-margin-block-start: 190px; }
 /* The unused part of a bar is a pointer shortcut for the next position.
    It has no pitch, timing or selection until the user acts. */
 .cell[data-bar-end] {
@@ -200,6 +227,18 @@
 }
 .cellButton:focus-visible, .header:focus-visible, .editor:focus { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .cell[data-evidence="true"] .fret { font-weight: 800; }
+.cell[data-evidence="true"]:has(.pitch) { outline: none; }
+.cell[data-evidence="true"] .cellButton:has(.pitch):not(:focus-visible) { outline: none; }
+.cell .cellButton:has(.pitch) .fret {
+    min-width: 28px;
+    line-height: 21px;
+    border-radius: 3px;
+    background: #a7e5d3;
+    color: var(--workspace-panel);
+}
+.cell[data-active="true"] .cellButton:has(.pitch) .fret { box-shadow: 0 0 0 1px var(--workspace-panel), 0 0 0 2px #fff; }
+.pitch { position: absolute; inset: auto 0 -5px; color: #a7e5d3; font: 500 12px/13px ui-monospace, Consolas, monospace; }
+.yours { align-self: center; font-size: 12px; color: var(--workspace-muted); }
 .sheet .suppliedLabel {
     min-height: 44px;
     background: transparent;
@@ -216,18 +255,19 @@
 .suppliedLabel:hover { text-decoration: underline; text-underline-offset: 4px; }
 .suppliedLabel:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .melodicSteps { display: grid; grid-template-columns: var(--score-columns); align-items: center; min-height: 24px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
-.melodicSteps small { font-size: 10px; color: var(--workspace-muted); }
+.melodicSteps small { font-size: 12px; line-height: 1.1; color: var(--workspace-muted); }
 .annotations { grid-auto-rows: minmax(44px, auto); gap: 0; }
 .annotation { position: relative; min-width: 44px; min-height: 44px; display: flex; align-items: center; gap: 3px; padding: 0 6px; border: 0; color: #f4f4f5; background: transparent; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .annotation > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .annotation > small { flex-shrink: 0; color: var(--workspace-muted); font-size: 13px; }
-.annotation[data-span="true"]::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 5px; height: 4px; border: 1px solid var(--workspace-border); border-top: 0; }
+.annotation[data-span="true"]::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 5px; height: 4px; border: 1px solid #656565; border-top: 0; }
+.annotation[aria-expanded="true"]::after { border-color: #a7e5d3; }
 .annotation[data-source="candidate"]::after { border-style: dashed; }
 .annotation[data-kind="roman"] { font-family: ui-serif, Georgia, serif; font-size: 15px; }
 .annotation[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 4px; }
 .annotation:hover { color: #fff; background: rgba(255,255,255,.025); }
 .annotation:focus-visible, .annotationDetail button:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
-.annotationDetail { display: flex; align-items: flex-start; gap: 16px; justify-content: space-between; padding: 12px 8px; border-bottom: 1px solid var(--workspace-border); font-size: 12px; }
+.annotationDetail { display: flex; align-items: flex-start; gap: 16px; justify-content: space-between; padding: 12px 8px; border-bottom: 1px solid var(--workspace-border); font-size: 13px; }
 .annotationDetail strong { font-weight: 500; }
 .annotationDetail > div { min-width: 0; overflow-wrap: anywhere; }
 .annotationDetail p { margin: 5px 0 0; color: var(--workspace-muted); line-height: 1.6; }
