@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createScaleRef } from '@/domain/scale/scale-ref';
-import { createEmptyTabDocument } from '@/domain/tab/editing';
+import { createEmptyTabDocument, MAX_EDITABLE_TAB_MOMENTS } from '@/domain/tab/editing';
 import { parseAsciiTab } from '@/domain/tab/ascii';
 import { TAB_MIXED_EXAMPLE, TAB_TUNINGS, type TabDocument, type TabParseResult } from '@/domain/tab/types';
 import { createTabAnalysisState, reduceTabAnalysis, type TabAnalysisState } from './state';
@@ -29,13 +29,13 @@ function put(state: TabAnalysisState, fret: number | null, string = 0, index = 0
 // Multi-position fixtures test editing semantics independently of the blank-score policy.
 function populatedState(): TabAnalysisState { return { ...createTabAnalysisState(), document: createEmptyTabDocument(16, 4), nextId: 16 }; }
 describe('editable tab session', () => {
-    it('starts with eight bars, each with one untimed empty position and no musical context or analysis', () => {
+    it('starts with one untimed empty position in a single bar and no musical context or analysis', () => {
         const state = createTabAnalysisState();
         expect(state.context).toEqual({ scale: null, chord: null, frame: null });
-        expect(state.document?.measureCount).toBe(8);
+        expect(state.document?.measureCount).toBe(1);
         expect(state.document?.meter).toBeUndefined();
         expect(state.document?.moments.map(({ measure, notes, beatOffset, rest }) =>
-            [measure, notes.length, beatOffset, rest])).toEqual(Array.from({ length: 8 }, (_, i) => [i + 1, 0, undefined, undefined]));
+            [measure, notes.length, beatOffset, rest])).toEqual([[1, 0, undefined, undefined]]);
         expect(state.analysisStatus).toBe('idle');
         expect(state.analysis).toBeNull();
         expect(state.selection).toEqual({ start: 0, end: 0 });
@@ -43,9 +43,61 @@ describe('editable tab session', () => {
         expect(state.editorOpen).toBe(false);
         expect(state.past).toEqual([]);
         const edited = reduceTabAnalysis(state, { type: 'insert-moment', afterId: state.document!.moments[0].id });
-        expect(edited.document?.moments).toHaveLength(9);
-        expect(new Set(edited.document!.moments.map(moment => moment.id)).size).toBe(9);
+        expect(edited.document?.moments).toHaveLength(2);
+        expect(new Set(edited.document!.moments.map(moment => moment.id)).size).toBe(2);
         expect(reduceTabAnalysis(edited, { type: 'undo' }).document).toBe(state.document);
+    });
+
+    it('commits a fret and inserts its successor in one undo, with no partial changes on failure', () => {
+        const initial = createTabAnalysisState();
+        const afterId = initial.document!.moments[0].id;
+        const action = { type: 'insert-moment' as const, afterId, input: { string: 0, fret: 12 } };
+        const advanced = reduceTabAnalysis(initial, action);
+        expect(advanced.document!.moments.map(m => m.notes.map(n => n.fret))).toEqual([[12], []]);
+        const undo = reduceTabAnalysis(advanced, { type: 'undo' });
+        expect(undo.document).toBe(initial.document);
+        expect(reduceTabAnalysis(undo, { type: 'redo' }).document).toBe(advanced.document);
+        expect(reduceTabAnalysis(initial, { ...action, input: { string: 0, fret: 37 } })).toBe(initial);
+        const full = { ...initial, document: createEmptyTabDocument(MAX_EDITABLE_TAB_MOMENTS), nextId: MAX_EDITABLE_TAB_MOMENTS };
+        expect(reduceTabAnalysis(full, action)).toBe(full);
+        expect(reduceTabAnalysis(full, { type: 'duplicate-moments', selection: { start: 0, end: 0 } })).toBe(full);
+    });
+
+    it('duplicates a range after it, retaining voicings and internal ties with independent note identities', () => {
+        const base = put(put(populatedState(), 0), 1, 1);
+        const [first, second] = base.document!.moments;
+        const tied = reduceTabAnalysis(base, { type: 'set-sustain', momentId: second.id, string: 0, enabled: true });
+        const analyzed = reduceTabAnalysis(tied, { type: 'analyze' });
+        const changed = reduceTabAnalysis(analyzed, { type: 'duplicate-moments', selection: { start: 1, end: 0 } });
+        const [, , copy, sustain] = changed.document!.moments;
+        expect(copy.notes.map(n => n.fret)).toEqual([0, 1]);
+        expect(copy.notes[0].id).not.toBe(first.notes[0].id);
+        expect(sustain.sustains).toEqual([{ noteId: copy.notes[0].id }]);
+        expect(changed.analysisStatus).toBe('stale');
+        expect(changed.selection).toEqual({ start: 2, end: 3 });
+        expect(changed.activeCell).toEqual({ momentId: sustain.id, string: 0 });
+        expect(reduceTabAnalysis(changed, { type: 'undo' }).document).toBe(analyzed.document);
+    });
+
+    it('fills an empty target in another bar, keeping its start, then pastes after occupied targets', () => {
+        const source = put(createTabAnalysisState(), 0, 5);
+        const moments = source.document!.moments;
+        const appended = reduceTabAnalysis(source, { type: 'add-measures', count: 1 });
+        const afterId = appended.document!.moments[1].id;
+        const offset = { numerator: 1, denominator: 2 };
+        const timed = reduceTabAnalysis(appended, { type: 'set-beat-offset', momentId: afterId, offset });
+        const retuned = reduceTabAnalysis(timed, { type: 'set-tuning', id: 'drop-d' });
+        const action = { type: 'paste-moments' as const, moments, afterId };
+        const pasted = reduceTabAnalysis(retuned, action);
+        expect(pasted.document!.moments).toHaveLength(2);
+        expect(pasted.document!.moments[1]).toMatchObject({
+            id: afterId, measure: 2, beatOffset: offset, notes: [{ string: 5, fret: 0, midi: 38, pitchClass: 2 }],
+        });
+        expect(moments[0].notes[0].midi).toBe(40);
+        const repeated = reduceTabAnalysis(pasted, action);
+        expect(repeated.document!.moments).toHaveLength(3);
+        expect(repeated.document!.moments[2].beatOffset).toBeUndefined();
+        expect(repeated.document!.moments[2].measure).toBe(2);
     });
 
     it('commits a parsed source and records an undoable document replacement', () => {

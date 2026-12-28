@@ -1,0 +1,66 @@
+.tools, .primary, .secondary, .choices {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.tools {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--workspace-panel);
+    padding: 3px 0;
+    column-gap: 14px;
+    font-size: 13px;
+    color: var(--workspace-muted);
+}
+.primary { gap: 0 8px; }
+.tools button, .inputError button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    color: #eee;
+    min-width: 44px;
+    min-height: 44px;
+    border: none;
+    background: transparent;
+    padding: 0 6px;
+    font: inherit;
+    cursor: pointer;
+}
+.tools button:disabled { opacity: .4; cursor: default; }
+.tools button:is(:hover:not(:disabled), [aria-expanded="true"]), .inputError button:hover {
+    color: white;
+    background-color: rgb(255 255 255 / 6%);
+}
+.tools button:focus-visible, .inputError button:focus-visible {
+    outline: 2px solid var(--workspace-focus);
+    outline-offset: -2px;
+}
+.dot { width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
+.tools [aria-pressed="true"] .dot { background: #6ee7c2; border-color: #6ee7c2; }
+.tools [aria-pressed="false"] { color: var(--workspace-muted); }
+.choices button { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.feedback { overflow-wrap: anywhere; color: #e6c896; }
+.feedback:empty { display: none; }
+.inputError {
+    position: fixed;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    padding: 0 8px 0 12px;
+    max-width: min(360px, calc(100vw - 16px));
+    background: var(--workspace-panel);
+    box-shadow: 0 5px 24px rgb(0 0 0 / 45%);
+    border: 1px solid var(--workspace-border);
+    font-size: 13px;
+    color: #e6c896;
+}
+@media (max-width: 640px) {
+    .primary, .secondary { flex: 1 0 100%; justify-content: space-between; gap: 0; }
+    .tools button { padding-inline: 3px; gap: 4px; }
+    .tools { font-size: 12px; }
+}
+@media (max-height: 540px) {
+    .tools { position: static; }
+}

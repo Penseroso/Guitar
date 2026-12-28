@@ -6,8 +6,9 @@ import { getKeyName } from '@/domain/shared/keys';
 import { formatAccidentals } from '@/domain/shared/spelling';
 import { resolveChord } from '@/domain/harmony/roman';
 import type { ChordRef, TonalFrame } from '@/domain/harmony/types';
-import { buildTabChordCandidates, type TabChordCandidate } from '@/domain/tab/chord-candidates';
-import { createTabCandidateFormatter } from '@/domain/tab/contextual-spelling';
+import type { TabChordCandidate } from '@/domain/tab/chord-candidates';
+import { scoreChordChoices } from './score-chord-choices';
+import { anchorScorePopup } from './anchor-score-popup';
 import { compareTabChordAtPosition, formatTabChordSymbol, parseTabChordSymbol } from '@/domain/tab/chord-symbol';
 import type { TabMoment } from '@/domain/tab/types';
 import styles from './tab-score-editor.module.css';
@@ -37,9 +38,7 @@ export function ScoreChordEditor({ moment, position, range, existing, choices, f
     const candidates = useMemo(() => {
         if (choices) return choices;
         if (existing) return [];
-        const pitches = [...new Set(moment.notes.map(note => note.pitchClass))].sort((a, b) => a - b);
-        return pitches.length < 2 || moment.notes.length < 3 ? [] : buildTabChordCandidates(pitches)
-            .filter(candidate => candidate.match === 'exact').map(createTabCandidateFormatter(frame, 'chord-label'));
+        return scoreChordChoices(moment, frame);
     }, [moment, frame, existing, choices]);
     const sourcePitches = useMemo(() => {
         if (!candidates.length) return [];
@@ -60,28 +59,7 @@ export function ScoreChordEditor({ moment, position, range, existing, choices, f
         field.current?.select();
         return () => { if (node.open && node.close) node.close(); };
     }, []);
-    useLayoutEffect(() => {
-        const node = dialog.current!;
-        const place = () => {
-            const anchor = origin.getBoundingClientRect(), box = node.getBoundingClientRect();
-            const vv = window.visualViewport;
-            const left = vv?.offsetLeft ?? 0, top = vv?.offsetTop ?? 0;
-            const right = left + (vv?.width ?? window.innerWidth), bottom = top + (vv?.height ?? window.innerHeight);
-            const preferredTop = anchor.top - box.height >= top + 4 ? anchor.top - box.height : anchor.bottom;
-            node.style.left = `${Math.max(left + 4, Math.min(anchor.left, right - box.width - 4))}px`;
-            node.style.top = `${Math.max(top + 4, Math.min(preferredTop, bottom - box.height - 4))}px`;
-        };
-        place();
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-        observer?.observe(node);
-        window.addEventListener('resize', place);
-        window.addEventListener('scroll', place, true);
-        window.visualViewport?.addEventListener('resize', place);
-        return () => {
-            observer?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true);
-            window.visualViewport?.removeEventListener('resize', place);
-        };
-    }, [origin]);
+    useLayoutEffect(() => anchorScorePopup(origin, dialog.current!, 'top-start'), [origin]);
     function save(value: ChordRef | null) {
         if (composing.current || stale) return;
         if (!value) { setError('Enter a supported chord name.'); return; }

@@ -40,7 +40,6 @@ vi.mock('./harmony/HarmonyModeWorkspace', () => ({
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-const workflow = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
 const tab = () => within(screen.getByRole('region', { name: 'Tab analysis workspace' }));
 const contextSummary = () => tab().getByText('Context').closest('summary')!;
 const snapshot = (id: string) => JSON.parse(screen.getByTestId(id).textContent!);
@@ -57,6 +56,41 @@ function enterSource(source = TAB_EXAMPLE) {
 }
 
 describe('ClientApp tab analysis ownership boundary', () => {
+    it('keeps an unfinished fret on the score until the player corrects or cancels it', () => {
+        render(<ClientApp />);
+        click('TAB');
+        click('Write TAB');
+        const input = tab().getByRole('textbox', { name: 'Fret for string 1, onset 1' });
+        fireEvent.change(input, { target: { value: '37' } });
+        click('Scale');
+        expect(tab().getByDisplayValue('37')).toBe(input);
+        fireEvent.keyDown(input, { key: 'Escape' });
+        click('Scale');
+        expect(screen.getByTestId('explored-scale')).toBeTruthy();
+    });
+
+    it('offers direct fret entry, protects replacements and restores a score after trying an analyzed example', () => {
+        render(<ClientApp />);
+        const navigation = within(screen.getByRole('navigation', { name: 'Workspace mode' }));
+        fireEvent.click(navigation.getByRole('button', { name: 'TAB' }));
+        expect(document.title).toBe('TAB — THE MODUS');
+        click('Write TAB');
+        const input = tab().getByRole('textbox', { name: 'Fret for string 1, onset 1' });
+        fireEvent.change(input, { target: { value: '12' } });
+        fireEvent.blur(input);
+        click('Try an example');
+        expect(screen.getByRole('dialog', { name: /Replace your TAB/ })).toBeTruthy();
+        click('Cancel');
+        expect(tab().getByRole('button', { name: 'String 1, onset 1, fret 12' })).toBeTruthy();
+        click('Try an example');
+        click('Replace TAB');
+        expect(tab().getByRole('status', { name: 'Analysis status' }).textContent).toContain('Analyzed whole score');
+        click('Undo');
+        expect(tab().getByRole('button', { name: 'String 1, onset 1, fret 12' })).toBeTruthy();
+        click('Scale');
+        expect(document.title).toBe('THE MODUS');
+    });
+
     it('opens a project from each explorer and replaces the score only after confirmation', async () => {
         render(<ClientApp />);
         const choose = () => screen.getByLabelText('Open a THE MODUS project file');
@@ -75,14 +109,14 @@ describe('ClientApp tab analysis ownership boundary', () => {
         expect(screen.getByTestId('chord-root')).toBeTruthy();
         expect(screen.queryByRole('region', { name: 'Tab analysis workspace' })).toBeNull();
         fireEvent.click(replace);
-        expect(tab().getByText(/Exercise · 8 bars · 8 positions/)).toBeTruthy();
+        expect(tab().getByText(/Exercise · 1 bar · 1 position/)).toBeTruthy();
     });
 
     it('retains the parsed tab, selected onset, source, and analysis context across Chord and Harmony', async () => {
         render(<ClientApp />);
         click('Explore Dorian');
         click('Explore tonic D');
-        workflow('Analyze tab');
+        click('TAB');
         await openContext();
         click(`Use explored D ${getScalePresentationName('Dorian')}`);
         fireEvent.change(tab().getByRole('slider', { name: 'Capo fret' }), { target: { value: '2' } });
@@ -101,9 +135,9 @@ describe('ClientApp tab analysis ownership boundary', () => {
         click('Harmony');
         click('Harmony G minor');
         const harmonyBefore = snapshot('harmony-query');
-        click('Scale');
+        click('TAB');
 
-        expect((screen.getByRole('radio', { name: 'Analyze tab' }) as HTMLInputElement).checked).toBe(true);
+        expect(screen.getByRole('button', { name: 'TAB', pressed: true })).toBeTruthy();
         expect(contextSummary().textContent).toBe(beforeSummary);
         expect(tab().getByRole('button', { name: /^Onset 2, bar 1:/ }).getAttribute('aria-pressed')).toBe('true');
         expect(tab().getByRole('status', { name: 'Analysis status' }).textContent).toBe(beforeStatus);
@@ -122,8 +156,8 @@ describe('ClientApp tab analysis ownership boundary', () => {
     it('copies the explored scale only when explicitly adopted and keeps later exploration independent', async () => {
         render(<ClientApp />);
         const original = snapshot('explored-scale');
-        workflow('Analyze tab');
-        expect(contextSummary().textContent).toBe('ContextStandard');
+        click('TAB');
+        expect(contextSummary().textContent).toContain('StandardCapo 0');
         await openContext();
         click(`Use explored C ${getScalePresentationName('Ionian')}`);
         enterSource();
@@ -131,26 +165,26 @@ describe('ClientApp tab analysis ownership boundary', () => {
         click('Read TAB patterns');
         const adoptedSummary = contextSummary().textContent;
         const adoptedStatus = tab().getByRole('status', { name: 'Analysis status' }).textContent;
-        workflow('Explore scales');
+        click('Scale');
         expect(snapshot('explored-scale')).toEqual(original);
         click('Explore Dorian');
         click('Explore tonic D');
         const laterExploration = snapshot('explored-scale');
         expect(laterExploration).not.toEqual(original);
-        workflow('Analyze tab');
+        click('TAB');
         expect(contextSummary().textContent).toBe(adoptedSummary);
         expect(tab().getByRole('status', { name: 'Analysis status' }).textContent).toBe(adoptedStatus);
         await openContext();
         click(`Use explored D ${getScalePresentationName('Dorian')}`);
         expect(contextSummary().textContent).toContain(`D ${getScalePresentationName('Dorian')}`);
         click('Clear scale');
-        workflow('Explore scales');
+        click('Scale');
         expect(snapshot('explored-scale')).toEqual(laterExploration);
     });
 
     it('opens an explicit Harmony collection in Explore even when Analyze was last active', async () => {
         render(<ClientApp />);
-        workflow('Analyze tab');
+        click('TAB');
         await openContext();
         click(`Use explored C ${getScalePresentationName('Ionian')}`);
         enterSource();
@@ -158,10 +192,10 @@ describe('ClientApp tab analysis ownership boundary', () => {
         const summaryBefore = contextSummary().textContent;
         click('Harmony');
         click('Open local collection in Scale');
-        expect((screen.getByRole('radio', { name: 'Explore scales' }) as HTMLInputElement).checked).toBe(true);
+        expect(screen.getByRole('button', { name: 'Scale', pressed: true })).toBeTruthy();
         expect(snapshot('explored-scale')).toEqual(createScaleRef('Diatonic Modes', 'Aeolian', 9));
         expect(screen.queryByRole('region', { name: 'Tab analysis workspace' })).toBeNull();
-        workflow('Analyze tab');
+        click('TAB');
         expect(contextSummary().textContent).toBe(summaryBefore);
         expect(tab().getByRole('button', { name: /^Onset 3, bar 1:/ }).getAttribute('aria-pressed')).toBe('true');
         click('Import TAB…');

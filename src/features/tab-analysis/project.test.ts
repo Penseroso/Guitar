@@ -30,9 +30,9 @@ function study() {
 }
 
 describe('portable TAB project v1', () => {
-    it('reopens both the eight-bar starter and a saved one-bar score at their authored lengths', () => {
+    it('reopens both the single-bar starter and a saved eight-bar score at their authored lengths', () => {
         const fresh = createTabAnalysisState();
-        const previous = { ...fresh, document: createEmptyTabDocument(1), nextId: 1 };
+        const previous = { ...fresh, document: createEmptyTabDocument(8, 8), nextId: 8 };
         for (const state of [fresh, previous]) {
             const opened = reduceTabAnalysis(fresh, { type: 'open-project', project: decodeTabProject(encodeTabProject(state)) });
             expect(opened.document).toEqual(state.document);

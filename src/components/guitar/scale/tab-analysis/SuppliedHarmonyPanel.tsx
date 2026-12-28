@@ -1,6 +1,6 @@
 "use client";
 
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Check, Crosshair, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { CHORD_REGISTRY_LIST } from '@/domain/chord/registry';
 import { resolveChord } from '@/domain/harmony/roman';
@@ -116,6 +116,7 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
     const currentMelody = melody.document === document ? melody : { document, ids: [] };
     if (melody !== currentMelody) setMelody(currentMelody);
     useLayoutEffect(() => { onReadingChange?.(document, { mode, ids: currentMelody.ids }); }, [document, mode, currentMelody.ids, onReadingChange]);
+    const degreeDescription = useId();
     const composing = useRef(false);
     const toggle = useRef<HTMLButtonElement>(null);
     const add = useRef<HTMLButtonElement>(null);
@@ -540,9 +541,10 @@ export function SuppliedHarmonyPanel({ document, selection, harmony, rows, refer
                                 <div className={styles.evidenceCopy}>
                                     {onRevealEvidence ? <button type="button" className={`${shared.action} ${styles.sourceChoice}`} data-evidence-action="true"
                                         aria-label={`Show on tab: ${note.name}, position ${note.position}, string ${note.string + 1}`}
-                                        aria-description={`${chosen.chord?.name ?? chosen.entry.chord.root} · ${degree}`}
+                                        aria-describedby={`${degreeDescription}-${index}`}
                                         onClick={event => onRevealEvidence({ noteIds: [note.noteId] }, event.currentTarget)}>{label}</button>
                                         : <div className={styles.sourceChoice}>{label}</div>}
+                                    {onRevealEvidence && <span hidden id={`${degreeDescription}-${index}`}>{chosen.chord?.name ?? chosen.entry.chord.root} · {degree}</span>}
                                     {note.inScale !== null && <span className={styles.noteSource}>{note.scaleDegree ? `Scale ${formatAccidentals(note.scaleDegree)}${note.scaleNoteName !== note.name ? ` (${note.scaleNoteName})` : ''}` : 'Outside reference scale'}</span>}
                                     {note.written && <span className={styles.noteSource}>{exactLabel(note.written.overlap.start)}–{exactLabel(note.written.overlap.end)} ♩</span>}
                                 </div>

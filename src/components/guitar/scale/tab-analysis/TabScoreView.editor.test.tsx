@@ -402,7 +402,7 @@ describe('editable tab score', () => {
         const user = userEvent.setup();
         render(<ReducerHarness initialScore={createEmptyTabDocument()} />);
         const lane = screen.getByRole('group', { name: 'Insert positions' });
-        expect(within(lane).getByText('Position').getAttribute('aria-hidden')).toBe('true');
+        expect(within(lane).getByRole('button', { name: 'Insert position after onset 1' })).toBeTruthy();
         expect(within(lane).getByRole('button').textContent).toBe('+');
         cell(3, 1).focus();
         await user.keyboard('{ArrowDown}');

@@ -8,7 +8,7 @@ export function WorkspaceHeader({ mode, onModeChange, projectControl }: {
     onModeChange: (mode: Mode) => void;
     projectControl?: React.ReactNode;
 }) {
-    return (<header className="flex flex-col sm:flex-row justify-between sm:items-end gap-5 border-b border-white/5 pb-6 mb-6 sm:pb-8 sm:mb-8">
+    return (<header className="flex flex-col md:flex-row justify-between md:items-end gap-3 border-b border-white/5 pb-3 mb-3 md:pb-5 md:mb-5">
                     <div className="flex items-center justify-between gap-4 sm:gap-7">
                         <div className="flex flex-col gap-1">
                             <h1 className="text-4xl font-black tracking-tighter text-white flex items-baseline gap-1">
@@ -25,6 +25,7 @@ export function WorkspaceHeader({ mode, onModeChange, projectControl }: {
                             { id: 'scale', label: 'Scale' },
                             { id: 'chord', label: 'Chord' },
                             { id: 'harmony', label: 'Harmony' },
+                            { id: 'tab', label: 'TAB' },
                         ]}
                         activeId={mode}
                         onChange={(id) => onModeChange(id as Mode)}

@@ -3,6 +3,7 @@ import { createEmptyTabDocument } from '@/domain/tab/editing';
 import { parseAsciiTab } from '@/domain/tab/ascii';
 import { analyzeTabSelection } from '@/domain/tab/analysis';
 import { createTabAnalysisState, reduceTabAnalysis, type TabAnalysisAction, type TabAnalysisState } from './state';
+import { decodeTabProject, encodeTabProject } from './project';
 
 const body = '5h7p5-7/9\\7-10~~-5b7r5-x';
 const source = ['e', 'B', 'G', 'D', 'A', 'E'].map((label, index) => `${label}|${index ? '-'.repeat(body.length) : body}|`).join('\n');
@@ -15,6 +16,20 @@ function edit(state: TabAnalysisState, action: TabAnalysisAction) { return reduc
 const quarter = { numerator: 1, denominator: 1 };
 
 describe('input metadata in the canonical TAB session', () => {
+    it('copies internal technique links and durations without stale targets, source coordinates or onset guesses', () => {
+        const state = imported();
+        const momentId = state.document!.moments[0].id;
+        const timed = edit(state, { type: 'set-duration', momentId, string: 0, duration: quarter });
+        const offset = edit(timed, { type: 'set-beat-offset', momentId, offset: quarter });
+        const duplicated = edit(offset, { type: 'duplicate-moments', selection: { start: 0, end: 1 } });
+        const reopened = decodeTabProject(encodeTabProject(duplicated));
+        const [original, , first, second] = reopened.document.moments;
+        expect(original.notes[0].source).not.toBeNull();
+        expect(first.beatOffset).toBeUndefined();
+        expect(first.notes[0]).toMatchObject({ source: null, duration: quarter });
+        expect(first.notes[0].techniques).toEqual([{ kind: 'hammer-on', notation: 'h', toNoteId: second.notes[0].id }]);
+        expect(second.notes[0].techniques).toBeUndefined();
+    });
     it('preserves metadata and IDs through safe split, join, append and structural undo/redo; refuses unknown origins', () => {
         let state = imported();
         const first = state.document!.moments[0].id;

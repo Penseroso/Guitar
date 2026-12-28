@@ -2,10 +2,10 @@ import type { LibraryEntry } from './library';
 import type { ProjectReading, TabProject } from './project';
 import {
     TAB_TUNINGS,
-    type TabAnalysisContext, type TabDiagnostic, type TabDocument, type TabParseResult, type TabSelection, type TabFraction, type TabMeter,
+    type TabAnalysisContext, type TabDiagnostic, type TabDocument, type TabMoment, type TabParseResult, type TabSelection, type TabFraction, type TabMeter,
 } from '@/domain/tab/types';
 import { setTabBeatOffset, setTabDuration, setTabMeter, setTabMute, setTabRest, setTabSustain } from '@/domain/tab/input-capabilities';
-import { appendTabMeasures, createEmptyTabDocument, deleteTabMoment, deleteTabMoments, insertTabMoment, joinTabMeasure, retuneTabDocument, setTabFret, splitTabMeasure } from '@/domain/tab/editing';
+import { appendTabMeasures, createEmptyTabDocument, deleteTabMoment, deleteTabMoments, insertTabMoment, joinTabMeasure, pasteTabMoments, retuneTabDocument, setTabFret, splitTabMeasure } from '@/domain/tab/editing';
 import { analyzeTabSelection, type TabSelectionAnalysis } from '@/domain/tab/analysis';
 import { prepareSuppliedChord, type SuppliedTabChord } from '@/domain/tab/supplied-harmony';
 
@@ -70,7 +70,9 @@ export type TabAnalysisAction =
     | { type: 'set-duration'; momentId: string; string: number; duration: TabFraction | undefined }
     | { type: 'set-rest'; momentId: string; enabled: boolean }
     | { type: 'set-mute' | 'set-sustain'; momentId: string; string: number; enabled: boolean }
-    | { type: 'insert-moment'; afterId: string }
+    | { type: 'insert-moment'; afterId: string; input?: { string: number; fret: number | 'x' | null } }
+    | { type: 'duplicate-moments'; selection: TabSelection }
+    | { type: 'paste-moments'; afterId: string; moments: readonly TabMoment[] }
     | { type: 'delete-moment'; momentId: string }
     | { type: 'delete-moments'; momentIds: string[] }
     | { type: 'add-measures'; count: number }
@@ -86,10 +88,8 @@ export type TabAnalysisAction =
     | { type: 'set-editor-open'; open: boolean }
     | { type: 'reset' };
 
-const INITIAL_BARS = 8;
-
 export function createTabAnalysisState(scoreId = 0): TabAnalysisState {
-    const document = createEmptyTabDocument(INITIAL_BARS, INITIAL_BARS);
+    const document = createEmptyTabDocument();
     return {
         libraryEntry: null, projectFileName: '',
         source: '', sourceName: '', reading: { mode: 'positions', ids: [] }, documentName: '', tuningId: 'standard', capo: 0,
@@ -254,10 +254,42 @@ export function reduceTabAnalysis(state: TabAnalysisState, action: TabAnalysisAc
         }
         case 'insert-moment': {
             if (!state.document) return state;
-            const document = insertTabMoment(state.document, action.afterId, `edit-moment-${state.nextId}`);
-            return document === state.document ? state : commit(state, {
+            let edited = state.document;
+            let nextId = state.nextId;
+            if (action.input) {
+                const { string, fret } = action.input;
+                if (!Number.isInteger(string) || string < 0 || string >= 6) return state;
+                edited = fret === 'x' ? setTabMute(edited, action.afterId, string, true)
+                    : setTabFret(edited, action.afterId, string, fret, `edit-note-${nextId++}`);
+                if (edited === state.document && typeof fret === 'number') {
+                    const current = edited.moments.find(moment => moment.id === action.afterId);
+                    if (!current?.notes.some(note => note.string === string && note.fret === fret)) return state;
+                }
+            }
+            const document = insertTabMoment(edited, action.afterId, `edit-moment-${nextId}`);
+            return document === edited ? state : commit(state, {
                 document, selection: mapSelection(state, document), activeCell: mapCell(state, document),
-                analyzedSource: null, nextId: state.nextId + 1,
+                analyzedSource: null, nextId: nextId + 1,
+            });
+        }
+        case 'paste-moments':
+        case 'duplicate-moments': {
+            if (!state.document) return state;
+            const { moments } = state.document;
+            let result;
+            if (action.type === 'duplicate-moments') {
+                const start = Math.min(action.selection.start, action.selection.end);
+                const end = Math.max(action.selection.start, action.selection.end);
+                if (!moments[start] || !moments[end]) return state;
+                result = pasteTabMoments(state.document, moments[end].id, moments.slice(start, end + 1), state.nextId, 'duplicate');
+            } else {
+                result = pasteTabMoments(state.document, action.afterId, action.moments, state.nextId, 'paste');
+            }
+            if (!result) return state;
+            const last = result.document.moments[result.selection.end];
+            return commit(state, {
+                ...result, analyzedSource: null,
+                activeCell: { momentId: last.id, string: state.activeCell?.string ?? 0 },
             });
         }
         case 'delete-moment': {

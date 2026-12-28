@@ -52,8 +52,13 @@ export function setTabFret(document: TabDocument, momentId: string, string: numb
     return replaceMoments(document, document.moments.map((item, offset) => offset === index ? changed : item), old ? new Set([old.id]) : new Set());
 }
 
+/** A timed but empty position can receive pasted events at its original onset. */
+export function isEmptyTabMoment(moment: TabMoment): boolean {
+    return !moment.notes.length && !moment.rest && !moment.mutes?.length && !moment.sustains?.length;
+}
+
 function hasPositionContent(moment: TabMoment): boolean {
-    return Boolean(moment.notes.length || moment.rest || moment.mutes?.length || moment.sustains?.length || moment.beatOffset);
+    return !isEmptyTabMoment(moment) || !!moment.beatOffset;
 }
 
 function clearPosition(moment: TabMoment): TabMoment {
@@ -71,6 +76,64 @@ export function insertTabMoment(document: TabDocument, afterId: string, momentId
     const moments = [...document.moments];
     moments.splice(index + 1, 0, moment);
     return replaceMoments(document, moments);
+}
+
+/**
+ * Copy ordered positions from an immutable score snapshot into one target bar.
+ * Bar-local starts and source coordinates belong to the original score. Keep
+ * only links with both endpoints in the copy, even when pasting into that score.
+ */
+export function pasteTabMoments(
+    document: TabDocument, afterId: string, source: readonly TabMoment[], nextId: number, mode: 'duplicate' | 'paste',
+) {
+    const target = document.moments.find(moment => moment.id === afterId);
+    if (!target || !source.length) return null;
+    const replace = mode === 'paste' && isEmptyTabMoment(target);
+    const start = replace ? target.index : target.index + 1;
+    if (document.moments.length + source.length - (replace ? 1 : 0) > MAX_EDITABLE_TAB_MOMENTS) return null;
+
+    const copies = structuredClone([...source]);
+    const noteIds = new Map<string, string>();
+    for (const [offset, copy] of copies.entries()) {
+        const reuse = replace && offset === 0;
+        copy.id = reuse ? target.id : `edit-moment-${nextId++}`;
+        copy.measure = target.measure;
+        copy.index = start + offset;
+        copy.column = reuse ? target.column : copy.index + 1;
+        if (reuse && target.beatOffset) copy.beatOffset = target.beatOffset;
+        else delete copy.beatOffset;
+        for (const mute of copy.mutes ?? []) delete mute.source;
+        for (const note of copy.notes) {
+            const midi = document.tuningMidi[note.string] + document.capo + note.fret;
+            if (!Number.isInteger(midi) || midi < 0 || midi > 127 || noteIds.has(note.id)) return null;
+            const id = `edit-note-${nextId++}`;
+            noteIds.set(note.id, id);
+            note.id = id;
+            note.source = null;
+            note.midi = midi;
+            note.pitchClass = midi % 12;
+        }
+    }
+    // Allocate every ID first: ties point backward and technique links point forward.
+    for (const copy of copies) {
+        for (const note of copy.notes) {
+            if (!note.techniques) continue;
+            note.techniques = note.techniques.filter(item => !('toNoteId' in item) || noteIds.has(item.toNoteId));
+            for (const item of note.techniques) {
+                delete item.source;
+                if ('toNoteId' in item) item.toNoteId = noteIds.get(item.toNoteId)!;
+            }
+            if (!note.techniques.length) delete note.techniques;
+        }
+        if (copy.sustains) {
+            copy.sustains = copy.sustains.filter(link => noteIds.has(link.noteId));
+            for (const link of copy.sustains) link.noteId = noteIds.get(link.noteId)!;
+            if (!copy.sustains.length) delete copy.sustains;
+        }
+    }
+    const moments = [...document.moments];
+    moments.splice(start, replace ? 1 : 0, ...copies);
+    return { document: replaceMoments(document, moments), nextId, selection: { start, end: start + copies.length - 1 } };
 }
 
 /** Keep every measure editable: deleting its final position clears that position. */

@@ -1,16 +1,43 @@
-.score { max-width: 100%; min-width: 0; margin-top: 16px; }
+.score { max-width: 100%; min-width: 0; margin-top: 12px; }
 .score[data-melody-mode="true"] [inert] { opacity: .45; }
 .score[data-melody-mode="true"] [data-tab-edit-hint] { visibility: hidden; }
-.system { max-width: 100%; min-width: 0; margin-bottom: 24px; }
-.viewport { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline-start: 44px; border-block: 1px solid var(--workspace-border); background: var(--workspace-panel); }
-.sheet { width: 100%; padding-block: 8px 16px; box-sizing: border-box; }
+.system { position: relative; max-width: 100%; min-width: 0; margin-bottom: 16px; }
+.viewport {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline-start: 44px;
+    scrollbar-width: thin;
+    border-block: 1px solid var(--workspace-border);
+    background: var(--workspace-panel);
+}
+.sheet { width: 100%; box-sizing: border-box; letter-spacing: normal; }
 .headers, .row, .annotations, .insertions { display: grid; grid-template-columns: var(--score-columns); }
-.corner, .stringLabel { width: 44px; position: sticky; left: 0; z-index: 2; background: var(--workspace-panel); }
-.measureHeader { position: relative; display: flex; box-shadow: inset 1px 0 var(--workspace-border); min-width: 0; min-height: 44px; }
-.measureNumber { position: absolute; top: 2px; left: 8px; pointer-events: none; color: var(--workspace-muted); font-size: 11px; }
-.header, .cell { min-width: 44px; box-sizing: border-box; }
-.header { position: relative; flex: 1; height: 44px; min-height: 44px; border: 0; padding: 24px 0 8px; background: transparent; color: var(--workspace-muted); cursor: col-resize; display: flex; align-items: center; justify-content: center; font: inherit; touch-action: pan-y; user-select: none; }
-.header[aria-pressed="true"]::after { content: ''; position: absolute; height: 1px; bottom: 0; left: 6px; right: 6px; background: #eee; }
+.corner, .stringLabel { width: 44px; position: sticky; left: 0; z-index: 3; background: var(--workspace-panel); }
+.measureHeader { position: relative; display: flex; min-width: 0; min-height: 44px; }
+.measureNumber { position: absolute; left: 2px; pointer-events: none; color: var(--workspace-muted); font-size: 13px; }
+/* The last track includes the remaining bar space. Its interactive content has the same
+   footprint as every other position, so appending an onset never recentres a fret. */
+.header, .cell, .insertionSlot, .melodicSteps > span {
+    width: var(--score-step);
+    min-width: 44px;
+    box-sizing: border-box;
+}
+.header {
+    position: relative;
+    flex: none;
+    height: 44px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--workspace-muted);
+    cursor: col-resize;
+    display: grid;
+    place-items: center;
+    touch-action: pan-y;
+    user-select: none;
+}
 .header[data-evidence="true"], .cell[data-evidence="true"] {
     outline: 1px dashed var(--workspace-muted);
     outline-offset: -4px;
@@ -18,24 +45,44 @@
 }
 .scoreBody { position: relative; user-select: none; }
 .insertions { min-height: 44px; user-select: none; }
-.insertionLabel { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: var(--workspace-panel); color: var(--workspace-muted); font-size: 10px; }
-.insertionSlot { position: relative; min-width: 44px; }
-.insertPosition { position: absolute; z-index: 1; top: 0; right: -22px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--workspace-muted); cursor: pointer; font: 14px/1 ui-monospace, Consolas, monospace; }
-.insertPosition::before { content: ''; position: absolute; top: -6px; left: calc(50% - .5px); height: 12px; width: 1px; background: var(--workspace-border); pointer-events: none; }
-.insertPosition:hover, .insertPosition:focus-visible, .insertionSlot[data-current="true"] .insertPosition { color: #f4f4f5; }
-.insertPosition:hover::before, .insertPosition:focus-visible::before { background: var(--workspace-muted); }
+.insertionLabel { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: var(--workspace-panel); color: var(--workspace-muted); }
+.insertionSlot { position: relative; }
+.insertPosition {
+    position: absolute;
+    top: 0;
+    right: -22px;
+    z-index: 1;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: transparent;
+    cursor: pointer;
+}
+.insertPosition:hover, .insertPosition:focus-visible { color: #f4f4f5; }
+.insertPosition:is(:hover, :focus-visible)::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    height: 22px;
+    width: 1px;
+    background: var(--workspace-muted);
+    pointer-events: none;
+}
 .insertPosition:disabled { opacity: .4; cursor: default; }
 .insertPosition:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
-.insertPosition > span { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; }
+.insertPosition > span { font: 20px/1 ui-monospace, Consolas, monospace; }
 .touchActions { position: absolute; top: 44px; z-index: 5; width: 52px; padding: 4px; box-sizing: border-box; border: 1px solid var(--workspace-border); border-radius: 10px; background: #1c1c1e; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .touchActions button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; padding: 0; border-radius: 6px; background: transparent; color: #ff453a; cursor: pointer; }
 .touchActions button:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
-.onsetDot { width: 3px; height: 3px; border-radius: 50%; background: #666; }
-.header[aria-pressed="true"] .onsetDot { background: #eee; }
-.header:hover .onsetDot { background: var(--workspace-muted); }
-.stringLabel { display: flex; justify-content: center; align-items: center; min-height: 44px; font: 11px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
+.onsetDot { width: 4px; height: 4px; border-radius: 50%; background: #777; }
+.header:hover .onsetDot { background: #eee; }
+.header[aria-pressed="true"] .onsetDot { width: 18px; height: 2px; border-radius: 1px; background: #f4f4f5; }
+.stringLabel { display: grid; place-items: center; min-height: 44px; font: 500 14px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
 .grid, .row { position: relative; }
-.row::before { content: ''; position: absolute; left: 44px; right: 0; top: 50%; height: 1px; background: #353535; z-index: 1; pointer-events: none; }
+.row::before { content: ''; position: absolute; left: 44px; right: 0; top: 50%; height: 1px; background: rgb(255 255 255 / 35%); z-index: 1; pointer-events: none; }
 .barlines {
     position: absolute;
     /* Join the centers of the outer strings, including the bottom string's 1px stroke. */
@@ -46,35 +93,114 @@
     z-index: 2;
     pointer-events: none;
 }
-.measureRule { border-inline-start: 2px solid currentColor; }
-.measureRule:last-child { border-inline-end: 2px solid currentColor; }
+.measureRule { border-inline-start: 1px solid currentColor; }
+.measureRule:last-child { border-inline-end: 1px solid currentColor; }
 .cell { position: relative; height: 44px; min-height: 44px; }
-.cell[data-selected="true"] { background-color: rgba(255,255,255,.025); }
+.cell[data-selected="true"] { background-color: rgb(255 255 255 / 5%); }
 .cellButton { position: relative; z-index: 1; width: 100%; height: 44px; min-width: 44px; min-height: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 0; background: transparent; color: #f4f4f5; cursor: text; }
 .score[data-melody-mode="true"] .cellButton { scroll-margin-block-start: 92px; cursor: default; }
 .score[data-melody-mode="true"] .cellButton[aria-pressed] { cursor: pointer; }
 .score[data-melody-mode="true"] .cellButton:disabled { opacity: .48; }
 .cell[data-melody-picked="true"] .fret { border-radius: 4px; background: #eee; color: #0a0a0a; font-weight: 700; }
-.cell:hover { background-color: rgba(255,255,255,.035); }
+.cell:hover { background-color: rgb(255 255 255 / 7%); }
+.cellButton, .editor, .header, .annotation { scroll-margin-block-start: 150px; }
+/* The unused part of a bar is a pointer shortcut for the next position.
+   It has no pitch, timing or selection until the user acts. */
+.cell[data-bar-end] {
+    width: auto;
+    container-type: inline-size;
+    z-index: 1;
+    background: transparent;
+}
+.cell[data-bar-end] .cellButton, .cell[data-bar-end] .editor { width: var(--score-step); }
+.cell[data-bar-end][data-selected="true"] .cellButton { background: rgb(255 255 255 / 5%); }
+.cell[data-bar-end][data-evidence="true"] { outline: none; }
+.cell[data-bar-end][data-evidence="true"] .cellButton {
+    outline: 1px dashed var(--workspace-muted);
+    outline-offset: -4px;
+}
+.barTail { display: none; }
+@container (min-width: 116px) {
+    .barTail {
+        display: block;
+        position: absolute;
+        inset: 0 0 0 var(--score-step);
+        background: transparent;
+        border: 0;
+        padding: 0;
+        cursor: text;
+    }
+    .barTail:hover::before {
+        content: '';
+        position: absolute;
+        left: calc(var(--score-step) / 2 - 12px);
+        top: 10px;
+        width: 24px;
+        height: 24px;
+        border-radius: 3px;
+        border: 1px dashed var(--workspace-muted);
+    }
+}
 .cellButton[data-editing="true"] { visibility: hidden; }
-.cell[data-active="true"]::after { content: ''; position: absolute; pointer-events: none; height: 2px; width: 20px; left: calc(50% - 10px); bottom: 7px; background: #eee; }
-.fret { min-width: 20px; padding: 0 4px; background: var(--workspace-panel); font: 16px/24px ui-monospace, Consolas, monospace; text-align: center; }
+.fret {
+    position: relative;
+    min-width: 20px;
+    padding: 0 4px;
+    background: var(--workspace-panel);
+    font: 600 17px/24px ui-monospace, Consolas, monospace;
+    text-align: center;
+}
+.cell[data-active="true"] .fret { min-width: 28px; border-radius: 3px; color: var(--workspace-panel); background: #f4f4f5; }
 .fret[data-focused="true"] { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .chordDegree { position: absolute; bottom: 2px; left: 0; right: 0; pointer-events: none; text-align: center; font: 600 11px/12px ui-monospace, Consolas, monospace; color: var(--workspace-muted); }
-.cell[data-active="true"][data-harmony-role="true"]::after { bottom: 0; height: 1px; }
 .cell[data-evidence="true"][data-harmony-role="true"] { outline-offset: -1px; }
 .carrySign { font: 600 13px/1 ui-monospace, Consolas, monospace; }
 .layerTools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--workspace-muted); font-size: 12px; }
-.technique { display: inline-block; max-width: 32px; overflow: hidden; vertical-align: super; font-size: 9px; line-height: 12px; color: var(--workspace-muted); white-space: nowrap; }
+.technique {
+    position: absolute;
+    top: -9px;
+    left: calc(50% + 4px);
+    max-width: calc(var(--score-step) - 8px);
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 12px;
+    color: var(--workspace-muted);
+    white-space: nowrap;
+}
 .sustain { color: var(--workspace-muted); font-size: 13px; }
 .rest { color: var(--workspace-muted); font-size: 13px; font-style: italic; }
-.empty { color: transparent; font-size: 20px; line-height: 24px; background: transparent; }
-.cell[data-active="true"] .empty, .cellButton:hover .empty { color: var(--workspace-muted); background: var(--workspace-panel); }
-.editor { position: absolute; z-index: 2; inset: 0; width: 100%; height: 44px; min-width: 44px; min-height: 44px; padding: 0 3px; border: 0; border-radius: 0; outline-offset: -2px !important; background: linear-gradient(var(--workspace-panel), var(--workspace-panel)) center / 32px 24px no-repeat; color: #fff; text-align: center; font: 16px/24px ui-monospace, Consolas, monospace; caret-color: #fff; user-select: text; }
-.editor[data-empty="true"] { background: transparent; }
+.empty { color: transparent; width: 24px; height: 24px; font-size: 0; }
+.cellButton:hover .empty { box-shadow: inset 0 0 0 1px var(--workspace-muted); border-radius: 3px; }
+.cell[data-active="true"] .empty {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border-radius: 3px;
+    background: #f4f4f5;
+    box-shadow: none;
+}
+.cell[data-active="true"] .empty::before { content: ''; width: 2px; height: 14px; background: var(--workspace-panel); }
+.editor {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    width: 100%;
+    height: 44px;
+    min-width: 44px;
+    padding: 0 3px;
+    border: 0;
+    border-radius: 0;
+    outline-offset: -2px !important;
+    background: linear-gradient(var(--workspace-panel), var(--workspace-panel)) center / 32px 24px no-repeat;
+    color: #fff;
+    text-align: center;
+    font: 600 17px/24px ui-monospace, Consolas, monospace;
+    caret-color: #fff;
+    user-select: text;
+}
 .cellButton:focus-visible, .header:focus-visible, .editor:focus { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .cell[data-evidence="true"] .fret { font-weight: 800; }
-.suppliedLabel {
+.sheet .suppliedLabel {
     min-height: 44px;
     background: transparent;
     border: 0;
@@ -83,16 +209,18 @@
     cursor: pointer;
     text-align: left;
     font: inherit;
-    font-size: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    padding-inline: 6px;
 }
 .suppliedLabel:hover { text-decoration: underline; text-underline-offset: 4px; }
 .suppliedLabel:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .melodicSteps { display: grid; grid-template-columns: var(--score-columns); align-items: center; min-height: 24px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
-.melodicSteps small { font-size: 9px; color: var(--workspace-muted); }
+.melodicSteps small { font-size: 10px; color: var(--workspace-muted); }
 .annotations { grid-auto-rows: minmax(44px, auto); gap: 0; }
-.annotation { position: relative; min-width: 44px; min-height: 44px; display: flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; color: #f4f4f5; background: transparent; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
+.annotation { position: relative; min-width: 44px; min-height: 44px; display: flex; align-items: center; gap: 3px; padding: 0 6px; border: 0; color: #f4f4f5; background: transparent; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .annotation > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.annotation > small { flex-shrink: 0; color: var(--workspace-muted); font-size: 10px; }
+.annotation > small { flex-shrink: 0; color: var(--workspace-muted); font-size: 13px; }
 .annotation[data-span="true"]::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 5px; height: 4px; border: 1px solid var(--workspace-border); border-top: 0; }
 .annotation[data-source="candidate"]::after { border-style: dashed; }
 .annotation[data-kind="roman"] { font-family: ui-serif, Georgia, serif; font-size: 15px; }
@@ -108,28 +236,55 @@
 @media (hover: none), (pointer: coarse) { .header { -webkit-touch-callout: none; } }
 @media (prefers-reduced-motion: reduce) { .viewport { scroll-behavior: auto; } }
 .measureLane { display: grid; grid-template-columns: var(--score-columns); }
-.measureControl, .addBar { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: #f4f4f5; font: inherit; font-size: 12px; cursor: pointer; text-align: left; padding: 8px; }
-.measureControl { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; border-left: 1px solid var(--workspace-border); }
-.measureControl span { color: var(--workspace-muted); }
-.measureControl[aria-expanded="true"] { box-shadow: inset 0 -1px #eee; }
+.measureControl, .addBar {
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--workspace-muted);
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+    padding: 8px;
+}
+.sheet .measureControl {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 12px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    padding-left: 0;
+}
+.measureControl span { color: #f4f4f5; font-size: 15px; font-weight: 600; }
+.measureControl[aria-expanded="true"], .measureControl:hover, .addBar:hover {
+    color: #f4f4f5;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
 .measureControl:focus-visible, .addBar:focus-visible, .viewport:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .addBar { display: block; margin-left: auto; color: var(--workspace-muted); }
 .addBar:disabled { opacity: .4; cursor: default; }
-.system { position: relative; }
-.positionLane { display: grid; grid-template-columns: var(--score-columns); min-height: 44px; }
-.positionTrigger { display: block; margin-inline: auto; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--workspace-muted); font: inherit; font-size: 11px; cursor: pointer; }
-.positionTrigger[aria-expanded="true"] { color: #f4f4f5; text-decoration: underline; text-underline-offset: 5px; }
-.positionTrigger:focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
-.positionPopup { position: absolute; z-index: 6; width: min(420px, 100%); max-height: min(70vh, 620px); overflow: auto; overscroll-behavior: contain; padding: 8px 12px; box-sizing: border-box; background: var(--workspace-panel); border: 1px solid var(--workspace-border); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
-
-.chordLaneTitle { align-self: center; position: sticky; left: 0; z-index: 2; background: var(--workspace-panel); color: var(--workspace-muted); text-align: center; font-size: 10px; }
-.emptyChord { min-height: 44px; min-width: 44px; padding: 0; border: 0; border-bottom: 1px dotted var(--workspace-border); color: var(--workspace-muted); background: transparent; cursor: text; font-size: 14px; }
-.emptyChord > span { visibility: hidden; }
-.emptyChord[data-current="true"] > span, .emptyChord:hover > span, .emptyChord:focus-visible > span { visibility: visible; }
-.emptyChord:focus-visible, .chordEditor :focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
-.chordEditor { position: fixed; inset: auto; margin: 0; padding: 8px 12px; box-sizing: border-box; width: min(300px, calc(100vw - 8px)); max-height: 80dvh; overflow: auto; border: 1px solid var(--workspace-border); background: var(--workspace-panel); color: #f4f4f5; box-shadow: 0 8px 24px rgb(0 0 0 / 32%); }
+.positionPopup, .chordEditor {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 8px 12px;
+    box-sizing: border-box;
+    max-width: calc(100vw - 12px);
+    max-height: min(80dvh, 620px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--workspace-border);
+    background: var(--workspace-panel);
+    color: #f4f4f5;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 40%);
+}
+.positionPopup { z-index: 6; width: 420px; }
+.chordEditor { width: 300px; }
+.chordEditor :focus-visible { outline: 2px solid var(--workspace-focus); outline-offset: -2px; }
 .chordEditor::backdrop { background: transparent; }
-.chordCaption, .chordComparison small { color: var(--workspace-muted); font-size: 11px; }
+.chordCaption, .chordComparison small { color: var(--workspace-muted); font-size: 13px; }
 .chordField, .chordChoices, .chordComparison { display: flex; align-items: center; gap: 0 6px; }
 .chordField input { flex: 1; min-width: 0; min-height: 44px; border: 0; border-bottom: 1px solid var(--workspace-muted); background: transparent; color: inherit; font-family: inherit; font-size: 16px; }
 .chordEditor button { min-height: 44px; min-width: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

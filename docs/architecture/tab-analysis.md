@@ -1,13 +1,13 @@
-# Scale tab analysis
+# TAB workspace
 
-Analyze tab is a separate Scale workflow with an editable score, local analysis and no
-fretboard. It follows docs/design-language.md: quiet actions, thin string lines, small
+TAB is a top-level workspace alongside Scale, Chord and Harmony. It offers direct entry,
+ASCII import and a pre-analyzed example. It follows docs/design-language.md with quiet actions, thin string lines, small
 selection indicators, hairline-separated results, shared tokens and 44px targets.
 
 ## Document and state
 
 The committed TabDocument is independent of the ASCII import draft. The initial document
-has eight measures with one empty position in each. Additional bars also start with one
+has one measure with one empty position. Additional bars also start with one
 empty position. Creating or appending bars is independent of system layout. Stable IDs identify positions and notes. Editing a draft or failing
 to import preserves the score; successful import is an undoable replacement. Imported notes
 retain source positions; authored/edited notes do not receive fictitious ASCII coordinates.
@@ -61,22 +61,32 @@ and leaves the grid. Shift with horizontal arrows extends selection from a stabl
 Undo/redo applies to committed edits, retuning, imports and column mutations. IME composition
 and native input events must work without global shortcut interception.
 
-Four explicit measures form each system. A measure can contain a variable number of
-positions; + controls in a named lane immediately below the strings insert at each
-column's trailing boundary, and Insert adds after the cursor. The gutter says Position;
-small persistent plus/stem marks share 44px targets on mouse, touch and keyboard.
+The score wraps at measure boundaries, with up to four measures per system. Fixed
+position spacing and reserved space at each bar end keep earlier frets stable during
+entry. The reserved space has no timing meaning. Tapping an unused string tail starts
+entry in the empty final position or appends a position to an occupied bar.
+
+Continuous entry starts enabled. Right or Enter after typing a fret at the end of
+a bar commits it and inserts a position in that bar in one undo step. Up and Down
+keep the position for stacked notes. Next note and Insert add after the cursor.
+The insertion lane below the strings reveals boundary controls on hover or focus.
 One roving Tab entry and Left/Right/Home/End reach insertion boundaries without changing
 selection; Enter/Space opens the inserted position on the current string. Escape returns
 to the selected cell; Up returns to the position preceding that boundary. Tab exits the
 cell grid to this lane and then leaves it normally. Column headers support click, drag and Shift-arrow range selection. Delete or
 Backspace on a focused header deletes the selected columns together, as one undoable edit;
-on touch, holding a header opens a compact red-trash popover. Ordinary taps and desktop
-selection expose no persistent delete button. Movement or pointer cancellation cancels
+on touch, holding a header opens a compact red-trash popover. Movement or pointer cancellation cancels
 the hold gesture.
-Delete on a string cell clears only that note. Deleting every position in a measure retains
+Delete on a single string cell clears that note. Delete on a range removes the selected positions.
+Duplicate (Ctrl+D) inserts the selection after its last position. Copy and Paste
+(Ctrl+C/V) use the editor's local clipboard. Paste fills an empty target or inserts
+after an occupied one. Copied positions belong to the destination bar and keep
+frets, durations and links internal to the copy. New starts are unknown and
+the destination tuning and capo determine pitches. Chord names stay at their original positions.
+Deleting every position in a measure retains
 one empty stable position so the measure remains editable. Add bar at the score's end
-appends one measure and focuses its first position. The selected position's inline
-Edit trigger opens a contextual editor beside that position to add/remove its following
+appends one measure and focuses its first position. The Note & rhythm
+control opens a contextual editor to add/remove its following
 barline. Dense systems scroll inside the score viewport,
 including on mobile, with 44px input targets and no horizontal page overflow.
 Each new bar starts with an editable placeholder. An empty score offers a fret-entry hint.
@@ -89,7 +99,9 @@ reveals its fret; selecting a movement reveals both endpoint frets. Chord detail
 shows degrees on the score and keeps the note list under Notes. Timing checks,
 written-time inspection and supplied-harmony readings share one detail area.
 
-A supplied score label can also open the matching fretted evidence. At that label's
+Name chord commits a valid fret before opening the editor. Exact grip suggestions
+include the pending fret and can be adopted directly. Invalid input offers correction
+or cancellation at the cell. A supplied score label can also open the matching fretted evidence. At that label's
 position the annotation lane shows the remaining chord alternatives. Other positions
 in the same supplied range retain their own observations.
 
@@ -102,11 +114,11 @@ See the [P1 audit](../implementation/tab-p1-interaction-audit-2026-10-19.md) for
 alternative comparison, interaction contract and browser evidence.
 
 Each bar header reveals meter entry in that system and explicitly labels its current
-score-wide scope. An always-visible Edit trigger above the active position opens a
-compact contextual editor beside that column: duration, explicit fractional start offset, whole-position Rest, string
+score-wide scope. Note & rhythm opens a compact contextual editor with
+duration, explicit fractional start offset, whole-position Rest, string
 Mute x, Tie previous and barline editing. There is no separate bottom Notation form or
 Structure menu. The editor fits the score viewport, scrolls internally when needed,
-focuses its first input, and Escape/Close returns focus to the Edit trigger. Selecting
+focuses its first input, and Escape/Close returns focus to the trigger. Selecting
 another position dismisses it. Existing
 SwipePicker/quiet text actions retain 44px targets. x/X also works in direct native input.
 The score distinguishes R, x and a tied fret; duration/technique details are accessible

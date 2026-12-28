@@ -20,7 +20,6 @@ import { ScaleModeWorkspace } from './scale/ScaleModeWorkspace';
 import { ProjectOpenControl, type OpenTabProject } from './scale/tab-analysis/ProjectOpenControl';
 import { TabAnalysisWorkspace } from './scale/tab-analysis/TabAnalysisWorkspace';
 import { createTabAnalysisState, reduceTabAnalysis } from '@/features/tab-analysis/state';
-import { ChoiceGroup } from './chord/ChoiceGroup';
 import { WorkspaceHeader } from './shared/WorkspaceHeader';
 import { ChordModeWorkspace, type ChordWorkspaceIntent } from './chord/ChordModeWorkspace';
 import { ChordExplorationPanel } from './chord/ChordExplorationPanel';
@@ -98,8 +97,8 @@ export default function ClientApp() {
     const scaleName = 'Ionian';
 
     // --- State: Scale Mode ---
-    const [scaleWorkflow, setScaleWorkflow] = useState<'explore' | 'analyze'>('explore');
     const projectReader = useRef<OpenTabProject>(null);
+    const canLeaveTab = useRef<() => boolean>(null);
     const composing = useRef(false);
     // Owned above the conditional workspaces so mode switches retain the source and context.
     const [tabAnalysis, dispatchTabAnalysis] = useReducer(reduceTabAnalysis, undefined, createTabAnalysisState);
@@ -316,7 +315,6 @@ export default function ClientApp() {
     }, []);
     const openScaleFromHarmony = useCallback((ref: ScaleRef) => {
         commitScaleRef(ref);
-        setScaleWorkflow('explore');
         setHarmonyReturnMode('scale');
         setMode('scale');
     }, [commitScaleRef]);
@@ -327,6 +325,10 @@ export default function ClientApp() {
     }, [harmonyQuery, harmonySourceScaleRef, setHarmonyQuery]);
 
     // --- Effects ---
+
+    useEffect(() => {
+        document.title = mode === 'tab' ? 'TAB — THE MODUS' : 'THE MODUS';
+    }, [mode]);
 
     useEffect(() => {
         if (mode === 'chord' && fingering && fingering.length > 0) {
@@ -340,28 +342,30 @@ export default function ClientApp() {
 
     return (
         <div onCompositionStartCapture={() => { composing.current = true; }} onCompositionEndCapture={() => { composing.current = false; }}
-            className="min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 overflow-x-hidden font-sans">
-            <div className={`w-full ${mode === 'scale' && scaleWorkflow === 'explore' ? 'max-w-[1800px]' : 'max-w-6xl'} grid grid-cols-1 lg:grid-cols-12 gap-8 items-start`}>
-                <div className="col-span-1 lg:col-span-8"><WorkspaceHeader mode={mode} projectControl={!(mode === 'scale' && scaleWorkflow === 'analyze') &&
+            className={`min-h-screen bg-[#050505] text-[#a0a0a0] selection:bg-white/20 p-3 sm:p-8 flex flex-col items-center gap-12 font-sans ${mode === 'tab' ? 'overflow-x-clip' : 'overflow-x-hidden'}`}>
+            <div className={`w-full ${mode === 'scale' ? 'max-w-[1800px]' : 'max-w-6xl'} grid grid-cols-1 lg:grid-cols-12 gap-x-8 items-start`}>
+                <div className="col-span-1 lg:col-span-12 min-w-0"><WorkspaceHeader mode={mode} projectControl={mode !== 'tab' &&
                     <ProjectOpenControl className="min-h-11 min-w-11 px-1 text-sm text-[var(--workspace-muted)] hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--workspace-focus)]"
                         canUseProject={() => !composing.current} dispatch={dispatchTabAnalysis} onOpen={(project, name, entry) => {
-                            flushSync(() => { setMode('scale'); setScaleWorkflow('analyze'); setHarmonyReturnMode(null); });
+                            flushSync(() => { setMode('tab'); setHarmonyReturnMode(null); });
                             projectReader.current?.(project, name, entry);
                         }} />} onModeChange={(next) => {
-                    if (next === mode) return;
+                    if (next === mode || canLeaveTab.current?.() === false) return;
                     setHarmonyReturnMode(null);
                     if (next === 'chord') setChordFromHarmony(null);
                     setMode(next);
                 }} /></div>
 
+                {mode === 'tab' && (
+                    <div className="col-span-1 lg:col-span-12 min-w-0">
+                        <TabAnalysisWorkspace projectReader={projectReader} canLeaveRef={canLeaveTab}
+                            state={tabAnalysis} dispatch={dispatchTabAnalysis} exploredScale={scaleRef} />
+                    </div>
+                )}
+
                 {mode === 'scale' && (
                     <div className="col-span-1 lg:col-span-12 min-w-0">
-                        <div className="mb-5">
-                            <ChoiceGroup label="Scale workflow" compact segmented name="scale-workflow" value={scaleWorkflow}
-                                onChange={value => setScaleWorkflow(value as 'explore' | 'analyze')}
-                                options={[{ value: 'explore', label: 'Explore scales' }, { value: 'analyze', label: 'Analyze tab' }]} />
-                        </div>
-                        {scaleWorkflow === 'analyze' ? <TabAnalysisWorkspace projectReader={projectReader} state={tabAnalysis} dispatch={dispatchTabAnalysis} exploredScale={scaleRef} /> : <ScaleModeWorkspace
+                        <ScaleModeWorkspace
                             scaleRef={scaleRef}
                             analysis={scaleAnalysis}
                             selectedChordId={selectedChordId}
@@ -402,7 +406,7 @@ export default function ClientApp() {
                             scaleIntervalLabels={scaleDerived.scaleIntervalLabels}
                             fingering={fingering}
                             doubleStops={playableDoubleStops}
-                        />}
+                        />
                         <BottomMetrics />
                     </div>
                 )}

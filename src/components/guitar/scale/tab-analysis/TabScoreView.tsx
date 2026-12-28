@@ -1,6 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MAX_EDITABLE_TAB_MOMENTS, isEmptyTabMoment } from '@/domain/tab/editing';
+import { useScoreLayout } from './useScoreLayout';
+import { ScoreEditTools, type ScoreCommand } from './ScoreEditTools';
+import { scoreChordChoices } from './score-chord-choices';
+import { anchorScorePopup } from './anchor-score-popup';
+import editStyles from './score-edit-tools.module.css';
 import { Trash2 } from 'lucide-react';
 import type { TabDocument, TabFraction, TabMoment, TabNote, TabSelection } from '@/domain/tab/types';
 import { formatScoreAnnotationNames, type TabScoreAnnotation } from '@/domain/tab/annotations';
@@ -45,6 +51,25 @@ interface MelodyPicker {
 }
 const cellKey = (cell: TabActiveCell) => `${cell.momentId}:${cell.string}`;
 const durationDetail = (duration?: TabFraction) => duration ? `duration ${duration.numerator}/${duration.denominator} quarter notes` : '';
+
+function parseFret(text: string, allowMute: boolean) {
+    if (text === '') return null;
+    if (allowMute && /^[xX]$/.test(text)) return 'x';
+    return /^\d{1,2}$/.test(text) && Number(text) <= 36 ? Number(text) : undefined;
+}
+
+function previewFret(document: TabDocument, selected: TabMoment | undefined, draft: Draft | null, allowMute: boolean) {
+    if (!draft || !selected || selected.id !== draft.cell.momentId) return selected;
+    const fret = parseFret(draft.text, allowMute);
+    if (fret === undefined) return { ...selected, notes: [] };
+    // Preview only this attack. Do not rebuild technique links across the score on every digit.
+    const notes = selected.notes.filter(note => note.string !== draft.cell.string);
+    if (typeof fret === 'number') {
+        const midi = document.tuningMidi[draft.cell.string] + document.capo + fret;
+        notes.push({ id: 'preview', string: draft.cell.string, fret, midi, pitchClass: midi % 12, source: null });
+    }
+    return { ...selected, notes };
+}
 
 function describeMovement(semitones: number) {
     if (semitones === 0) return 'same pitch';
@@ -157,7 +182,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const timingReturn = useRef<{ document: TabDocument; origin: HTMLButtonElement } | null>(null);
     const meterEditor = useRef<HTMLDivElement>(null);
     const positionEditor = useRef<HTMLDivElement>(null);
-    const positionTriggers = useRef(new Map<string, HTMLButtonElement>());
+    const positionTrigger = useRef<HTMLButtonElement>(null);
+    const inputError = useRef<HTMLDivElement>(null);
     const anchor = useRef(selection.start);
     const emittedSelection = useRef(selection);
     const pendingFocus = useRef<string | null>(null);
@@ -171,9 +197,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         annotation: TabScoreAnnotation; document: TabDocument; systemIndex: number; origin: HTMLButtonElement;
     } | null>(null);
     const currentAnnotation = openAnnotation?.document === document && annotations.includes(openAnnotation.annotation) ? openAnnotation : null;
-    useLayoutEffect(() => {
-        if (openAnnotation && !currentAnnotation) setOpenAnnotation(null);
-    }, [openAnnotation, currentAnnotation]);
+    if (openAnnotation && !currentAnnotation) setOpenAnnotation(null);
     const annotationNotes = useMemo(() => {
         const noteIds = currentAnnotation?.annotation.evidenceNoteIds;
         return noteIds && resolveTabEvidence(document, { noteIds })?.noteIds;
@@ -184,13 +208,17 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const [insertionCursor, setInsertionCursor] = useState<string | null>(null);
     const [touchActions, setTouchActions] = useState<string | null>(null);
     const [meterBar, setMeterBar] = useState<number | null>(null);
-    const [positionPopup, setPositionPopup] = useState<{ key: string; left: number; top: number } | null>(null);
+    const [positionPopup, setPositionPopup] = useState<string | null>(null);
+    const [continuous, setContinuous] = useState(true);
+    const [clipboard, setClipboard] = useState<readonly TabMoment[]>([]);
+    const [feedback, setFeedback] = useState('');
+    const queued = useRef<{ command: ScoreCommand; origin?: HTMLButtonElement } | null>(null);
     const harmonyControls = useRef<HTMLDivElement>(null);
     const writtenDetails = useRef<HTMLDivElement>(null);
     const timingDetails = useRef<HTMLDivElement>(null);
     const showDetails = useRef<'written' | 'timing' | null>(null);
     const chordSlotButtons = useRef(new Map<string, HTMLButtonElement>());
-    const chordFocus = useRef<{ momentId: string; origin: HTMLButtonElement } | null>(null);
+    const chordFocus = useRef<{ momentId: string; origin: HTMLButtonElement; saved: boolean } | null>(null);
     const [comparedNotes, setComparedNotes] = useState<ReadonlySet<string> | null>(null);
     const [chordEditor, setChordEditor] = useState<{
         document: TabDocument; entries: readonly SuppliedTabChord[]; moment: TabMoment; position: number;
@@ -200,7 +228,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         const target = chordFocus.current;
         if (chordEditor || !target) return;
         chordFocus.current = null;
-        focusEvidenceElement(target.origin.isConnected ? target.origin : chordSlotButtons.current.get(target.momentId));
+        const slot = chordSlotButtons.current.get(target.momentId);
+        focusEvidenceElement(target.saved && slot ? slot : target.origin.isConnected ? target.origin : slot);
     }, [chordEditor]);
     const chordRequestSerial = useRef(0);
     const [chordRequest, setChordRequest] = useState<{
@@ -228,20 +257,36 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const notesById = useMemo(() =>
         new Map(document.moments.flatMap(moment => moment.notes.map(note => [note.id, note] as const))), [document]);
     const sustainedAt = (moment: TabMoment, string: number) => moment.sustains?.find(sustain => notesById.get(sustain.noteId)?.string === string);
-    const suppliedRows = useMemo(() => harmony?.suppliedHarmony.length
-        ? resolveSuppliedHarmony(document, harmony.scoreId, harmony.originsRevision, harmony.suppliedHarmony) : [],
-    [document, harmony?.scoreId, harmony?.originsRevision, harmony?.suppliedHarmony]);
+    const { scoreId, originsRevision, suppliedHarmony } = harmony ?? {};
+    const suppliedRows = useMemo(() => suppliedHarmony?.length && scoreId !== undefined && originsRevision !== undefined
+        ? resolveSuppliedHarmony(document, scoreId, originsRevision, suppliedHarmony) : [],
+    [document, scoreId, originsRevision, suppliedHarmony]);
     const currentEvidence = evidence?.document === document && evidence.references === readingReferences
         && (evidence.from === 'harmony' ? evidence.source === suppliedRows : writtenCurrent && evidence.source === writtenReport)
         ? evidence : null;
     const currentChordRequest = chordRequest?.document === document && chordRequest.rows === suppliedRows ? chordRequest : undefined;
 
+    // Invalidate document-bound UI before rendering the new score. Undo must not
+    // resurrect a stale inspector or an old melody selection.
+    if (melodyPicker && !choosingMelody) {
+        setMelodyPicker(null);
+        setEvidenceNotice('Score changed. Select the melody again.');
+    }
+    if (chordRequest && !currentChordRequest) setChordRequest(null);
+    if (evidence && !currentEvidence) setEvidence(null);
+    if (timingReport && timingReport.document !== document) {
+        setTimingReport(null);
+        setTimingStale(true);
+        setTimingNotice(null);
+    }
+    if (writtenReport && !writtenCurrent) {
+        setWrittenStale(writtenReport.snapshot.sourceDocument !== document ? 'score' : 'bar');
+        setWrittenReport(null);
+    }
     useLayoutEffect(() => {
-        if (melodyPicker && (melodyPicker.document !== document || melodyPicker.chords !== harmony?.suppliedHarmony)) {
-            melodyReturn.current = melodyPicker.origin;
-            setMelodyPicker(null);
-            setEvidenceNotice('Score changed. Select the melody again.');
-        } else if (!melodyPicker && melodyReturn.current) {
+        if (timingReturn.current?.document !== document) timingReturn.current = null;
+        if (melodyPicker) melodyReturn.current = melodyPicker.origin;
+        else if (melodyReturn.current) {
             const origin = melodyReturn.current;
             melodyReturn.current = null;
             focusEvidenceElement(origin.isConnected ? origin : harmonyControls.current?.querySelector('button') ?? analyzeButton.current);
@@ -251,29 +296,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         if (melodyCursor) focusEvidenceElement(buttons.current.get(cellKey(melodyCursor)));
     }, [melodyCursor]);
     useLayoutEffect(() => {
-        if (chordRequest && !currentChordRequest) setChordRequest(null);
-    }, [chordRequest, currentChordRequest]);
-    useLayoutEffect(() => {
-        if (!evidence) return;
-        if (!currentEvidence) {
-            setEvidence(null);
-            return;
-        }
+        if (!currentEvidence) return;
         const first = currentEvidence.target.notes[0];
         const firstMomentId = currentEvidence.target.firstMomentId;
         focusEvidenceElement(first ? buttons.current.get(cellKey(first)) : firstMomentId ? headers.current.get(firstMomentId) : undefined);
     }, [currentEvidence, evidence]);
 
-    useLayoutEffect(() => {
-        if (timingReport && timingReport.document !== document) {
-            setTimingReport(null); setTimingStale(true); setTimingNotice(null); timingReturn.current = null;
-        }
-    }, [document, timingReport]);
-    useLayoutEffect(() => {
-        if (!writtenReport || writtenCurrent) return;
-        setWrittenStale(writtenReport.snapshot.sourceDocument !== document ? 'score' : 'bar');
-        setWrittenReport(null);
-    }, [document, writtenCurrent, writtenReport]);
     useLayoutEffect(() => {
         const target = showDetails.current;
         showDetails.current = null;
@@ -306,8 +334,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         setEvidence(null); setEvidenceNotice(null); setTimingNotice(null);
         setChordEditor({ document, entries: harmony.suppliedHarmony, moment, position: index + 1, origin, existing, choices });
     };
-    const closeChordEditor = (focusSlot?: HTMLButtonElement) => {
-        if (chordEditor) chordFocus.current = { momentId: chordEditor.moment.id, origin: focusSlot ?? chordEditor.origin };
+    const closeChordEditor = (saved = false) => {
+        if (chordEditor) chordFocus.current = { momentId: chordEditor.moment.id, origin: chordEditor.origin, saved };
         setChordEditor(null);
     };
     const chooseMelodyOnScore = (origin: HTMLButtonElement, read: MelodyPicker['read'], currentIds: readonly string[]) => {
@@ -343,6 +371,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     };
     const submitMelody = () => {
         if (!choosingMelody?.picked.size) return;
+        melodyReturn.current = null;
         setMelodyPicker(null);
         choosingMelody.read([...choosingMelody.picked.values()]);
     };
@@ -459,23 +488,16 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         meterEditor.current?.querySelector<HTMLElement>('[role="spinbutton"]')?.focus({ preventScroll: true });
     }, [meterBar]);
     useLayoutEffect(() => {
-        if (!positionPopup) return;
-        positionEditor.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-        positionEditor.current?.querySelector<HTMLElement>('button[aria-pressed]')?.focus({ preventScroll: true });
+        if (!positionPopup || !positionEditor.current || !positionTrigger.current) return;
+        positionEditor.current.querySelector<HTMLElement>('button[aria-pressed]')?.focus({ preventScroll: true });
+        return anchorScorePopup(positionTrigger.current, positionEditor.current, 'bottom-start');
     }, [positionPopup]);
     useLayoutEffect(() => {
-        if (!current || positionPopup?.key !== cellKey(current)) return;
-        const trigger = positionTriggers.current.get(cellKey(current));
-        const system = trigger?.closest('section');
-        if (!trigger || !system) return;
-        const anchor = trigger.getBoundingClientRect(), bounds = system.getBoundingClientRect();
-        const left = Math.max(0, Math.min(anchor.left - bounds.left, bounds.width - Math.min(420, bounds.width)));
-        const top = anchor.bottom - bounds.top;
-        if (left !== positionPopup.left || top !== positionPopup.top) setPositionPopup({ ...positionPopup, left, top });
-    }, [document, current, positionPopup]);
+        if (error && input.current && inputError.current) return anchorScorePopup(input.current, inputError.current, 'bottom-start');
+    }, [error]);
     const closePositionEditor = () => {
         setPositionPopup(null);
-        if (current) positionTriggers.current.get(cellKey(current))?.focus({ preventScroll: true });
+        positionTrigger.current?.focus({ preventScroll: true });
     };
 
     const cancelHold = () => { if (hold.current) clearTimeout(hold.current.timer); hold.current = null; };
@@ -509,6 +531,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     useLayoutEffect(() => {
         if (draft) {
             input.current?.focus({ preventScroll: true });
+            input.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
             if (inputSelection.current === 'all') input.current?.select();
             else input.current?.setSelectionRange(input.current.value.length, input.current.value.length);
         }
@@ -542,9 +565,9 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const setDraft = (value: Draft | null) => {
         draftRef.current = value; setDraftState(value);
         if (value === null) setTimingNotice(null);
-        onDraftStatusChange?.(value === null ? null : value.text === '' ? 'empty'
-            : onSetMute && /^[xX]$/.test(value.text) ? 'mute'
-                : /^\d{1,2}$/.test(value.text) && Number(value.text) <= 36 ? 'note' : 'invalid');
+        const fret = value && parseFret(value.text, !!onSetMute);
+        onDraftStatusChange?.(!value ? null : fret === undefined ? 'invalid'
+            : fret === null ? 'empty' : fret === 'x' ? 'mute' : 'note');
     };
     const fretAt = (cell: TabActiveCell) => document.moments.find(moment => moment.id === cell.momentId)?.notes.find(note => note.string === cell.string)?.fret ?? null;
     const textAt = (cell: TabActiveCell) => {
@@ -559,8 +582,9 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const commit = (keepInputUntilBlur = false) => {
         const edit = draftRef.current;
         if (!edit) return true;
-        const mute = Boolean(onSetMute && /^[xX]$/.test(edit.text));
-        if (!mute && edit.text !== '' && (!/^\d{1,2}$/.test(edit.text) || Number(edit.text) > 36)) {
+        if (composing.current) return false;
+        const fret = parseFret(edit.text, !!onSetMute);
+        if (fret === undefined) {
             setError(`Enter a fret from 0–36${onSetMute ? ', x for mute' : ''}, or leave the cell empty.`);
             return false;
         }
@@ -569,8 +593,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         // Opening a rest/sustain cell for inspection must not erase its metadata on blur.
         // Delete explicitly clears it; typing a fret or x explicitly replaces it.
         if (edit.text === '' && textAt(edit.cell) === '') return true;
-        if (mute) onSetMute?.({ ...edit.cell, enabled: true });
-        else writeFret(edit.cell, edit.text === '' ? null : Number(edit.text));
+        if (fret === 'x') onSetMute?.({ ...edit.cell, enabled: true });
+        else writeFret(edit.cell, fret);
         return true;
     };
     const focusCell = (cell: TabActiveCell) => {
@@ -587,6 +611,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         if (!extending) anchor.current = index;
         const next = { start: extending ? anchor.current : index, end: index };
         emittedSelection.current = next;
+        setFeedback('');
         setTouchActions(null);
         setPositionPopup(null);
         setInsertionCursor(null);
@@ -603,12 +628,34 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     const cancel = (cell: TabActiveCell) => { setDraft(null); setError(null); focusCell(cell); };
     const clear = (cell: TabActiveCell) => { setDraft(null); setError(null); writeFret(cell, null); focusCell(cell); };
     const insertAt = (cell: TabActiveCell) => {
-        if (!onInsertMoment || document.moments.length >= 1024 || !commit()) { input.current?.focus(); return; }
+        if (!onInsertMoment || document.moments.length >= MAX_EDITABLE_TAB_MOMENTS || composing.current) return;
         const index = document.moments.findIndex(moment => moment.id === cell.momentId);
         if (index < 0) return;
+        const edit = draftRef.current;
+        const fret = edit && parseFret(edit.text, !!onSetMute);
+        const combine = onEdit && edit && edit.cell.momentId === cell.momentId
+            && fret !== undefined && edit.text !== textAt(edit.cell);
+        if (combine) {
+            setDraft(null);
+            setError(null);
+        } else if (!commit()) {
+            input.current?.focus();
+            return;
+        }
         setTouchActions(null);
         pendingInsertion.current = { document, afterId: cell.momentId, successorId: document.moments[index + 1]?.id, string: cell.string };
-        onInsertMoment(cell.momentId);
+        if (combine) onEdit({ type: 'insert-moment', afterId: cell.momentId, input: { string: edit.cell.string, fret } });
+        else onInsertMoment(cell.momentId);
+    };
+    const advanceAtBarEnd = (event: React.KeyboardEvent, cell: TabActiveCell) => {
+        if (!onEdit || !onInsertMoment || !continuous || event.shiftKey || extend || document.moments.length >= MAX_EDITABLE_TAB_MOMENTS) return false;
+        const index = document.moments.findIndex(moment => moment.id === cell.momentId);
+        if (document.moments[index + 1]?.measure === document.moments[index]?.measure) return false;
+        const text = draftRef.current?.text ?? textAt(cell);
+        if (!text || parseFret(text, !!onSetMute) === undefined) return false;
+        event.preventDefault();
+        insertAt(cell);
+        return true;
     };
     const onInsertionKey = (event: React.KeyboardEvent<HTMLButtonElement>, momentId: string) => {
         if (event.ctrlKey || event.metaKey) {
@@ -650,6 +697,61 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         pendingHeader.current = '';
         onDeleteMoments(document.moments.slice(lower, upper + 1).map(moment => moment.id));
     };
+    const activeMoment = document.moments.find(moment => moment.id === current?.momentId);
+    const activeChord = suppliedRows.find(({ placement }) => activeMoment && placement?.kind === 'positions'
+        && placement.first <= activeMoment.index && placement.last >= activeMoment.index);
+    const preview = previewFret(document, activeMoment, draft, !!onSetMute);
+    const remaining = MAX_EDITABLE_TAB_MOMENTS - document.moments.length;
+    const canDuplicate = upper - lower + 1 <= remaining;
+    const canPaste = clipboard.length > 0 && clipboard.length <= remaining + (activeMoment && isEmptyTabMoment(activeMoment) ? 1 : 0);
+
+    function runCommand(command: ScoreCommand, origin?: HTMLButtonElement) {
+        if (!current || !onEdit || !activeMoment || choosingMelody || composing.current) return;
+        if (draftRef.current) {
+            // Read the new document, including the last fret, before naming or copying its grip.
+            if (commit()) queued.current = { command, origin };
+            else input.current?.focus();
+            return;
+        }
+        if (!canOpenScoreReading()) return;
+        setFeedback('');
+        if (command === 'name' && origin) {
+            const index = activeChord?.placement?.kind === 'positions' ? activeChord.placement.first : activeMoment.index;
+            openChordEditor(document.moments[index], index, origin, activeChord);
+        } else if (typeof command === 'object' && harmony && !activeChord) {
+            const choice = scoreChordChoices(activeMoment, readingReferences?.frame ?? null).find(item => item.key === command.adopt);
+            if (!choice) return;
+            const result = prepareSuppliedChord(document, harmony.scoreId, harmony.originsRevision, harmony.suppliedHarmony, {
+                id: '', scoreId: harmony.scoreId, chord: choice.chord,
+                binding: { kind: 'positions', firstId: activeMoment.id, lastId: activeMoment.id },
+            });
+            if ('error' in result) { setFeedback('Check the chord placement.'); return; }
+            onEdit({ type: 'save-supplied-chord', entry: result.entry, document });
+            focusCell(current);
+        } else if (command === 'copy') {
+            setClipboard(document.moments.slice(lower, upper + 1));
+            setFeedback(lower === upper ? 'Position copied' : `${upper - lower + 1} positions copied`);
+            focusCell(current);
+        } else if (command === 'delete') {
+            deleteSelectedColumns();
+        } else if (command === 'paste' || command === 'duplicate') {
+            if (command === 'paste' ? !canPaste : !canDuplicate) {
+                setFeedback('Not enough space for these positions.');
+                return;
+            }
+            pendingHistory.current = { document, columns: columnMode };
+            if (command === 'paste') onEdit({ type: 'paste-moments', afterId: activeMoment.id, moments: clipboard });
+            else onEdit({ type: 'duplicate-moments', selection: { start: lower, end: upper } });
+        }
+    }
+
+    useLayoutEffect(() => {
+        const next = queued.current;
+        if (!next || draft) return;
+        queued.current = null;
+        runCommand(next.command, next.origin);
+    });
+
     const onHeaderKey = (event: React.KeyboardEvent<HTMLButtonElement>, momentId: string) => {
         if (choosingMelody || event.nativeEvent.isComposing || composing.current) return;
         if (event.ctrlKey || event.metaKey) {
@@ -727,6 +829,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
     };
     const navigate = (event: React.KeyboardEvent, cell: TabActiveCell) => {
         const index = document.moments.findIndex(moment => moment.id === cell.momentId);
+        if (event.key === 'ArrowRight' && (draftRef.current || index === document.moments.length - 1) && advanceAtBarEnd(event, cell)) return true;
         let nextIndex = index, nextString = cell.string;
         switch (event.key) {
             case 'ArrowLeft': nextIndex = Math.max(0, index - 1); break;
@@ -762,11 +865,36 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         if (/^\d$/.test(event.key)) { event.preventDefault(); begin(cell, event.key, 'end'); }
         else if (onSetMute && /^[xX]$/.test(event.key)) { event.preventDefault(); begin(cell, 'x', 'end'); }
         else if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); begin(cell, textAt(cell), 'all'); }
-        else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); clear(cell); }
+        else if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            if (lower < upper && onDeleteMoments) deleteSelectedColumns();
+            else clear(cell);
+        }
     };
     const onInputKey = (event: React.KeyboardEvent<HTMLInputElement>, cell: TabActiveCell) => {
         if (event.nativeEvent.isComposing || composing.current) return;
-        if (event.ctrlKey || event.metaKey) return; // Native draft undo, redo, paste and selection.
+        if (event.ctrlKey || event.metaKey) {
+            // Keep native text selection and editing shortcuts inside a nonempty draft.
+            const empty = draftRef.current?.text === '' && textAt(cell) === '';
+            const key = event.key.toLowerCase();
+            if (onEdit && key === 'v' && clipboard.length && empty) {
+                event.preventDefault();
+                runCommand('paste');
+            } else if (onEdit && key === 'c' && input.current?.selectionStart === input.current?.selectionEnd) {
+                event.preventDefault();
+                runCommand('copy');
+            } else if (onEdit && key === 'd') {
+                event.preventDefault();
+                runCommand('duplicate');
+            } else if (empty && key === 'z') {
+                event.preventDefault();
+                setDraft(null);
+                pendingHistory.current = { document, columns: false };
+                if (event.shiftKey) onRedo(); else onUndo();
+            }
+            return;
+        }
+        if (event.key === 'Enter' && advanceAtBarEnd(event, cell)) return;
         if (event.key === 'Insert' && onInsertMoment) { event.preventDefault(); insertAt(cell); return; }
         if (navigate(event, cell)) return;
         if (event.key === 'Enter') {
@@ -795,14 +923,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
         begin(cell, '', 'end');
     });
 
-    const systems = useMemo(() => {
-        const moments = document.moments.map((moment, index) => ({ moment, index }));
-        const measures = Array.from({ length: Math.max(1, document.measureCount) }, (_, index) => ({
-            number: index + 1,
-            moments: moments.filter(item => item.moment.measure === index + 1),
-        }));
-        return Array.from({ length: Math.ceil(measures.length / 4) }, (_, index) => measures.slice(index * 4, index * 4 + 4));
-    }, [document]);
+    const { scoreRef, systems } = useScoreLayout(document, !!draft || !!positionPopup);
 
     const timingTools = <div className={timingStyles.toolbar} {...readControls('written')}>
             {timingContext}
@@ -848,10 +969,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                     onClose={closeTiming} />
             </div>}
         </div>;
-    const renderSystems = (layer: ScoreHarmonyLayer | null, panelDraftOpen: boolean) => systems.map((system, systemIndex) => {
+    const renderSystems = (layer: ScoreHarmonyLayer | null, panelDraftOpen: boolean) => systems.map(({ measures: system, sheetStyle }, systemIndex) => {
             const slots = system.flatMap<{ moment: TabMoment | null; index: number; measure: number }>(measure => measure.moments.length ? measure.moments.map(item => ({ ...item, measure: measure.number })) : [{ moment: null, index: -1, measure: measure.number }]);
-            const template = `44px repeat(${slots.length}, minmax(44px, 1fr))`;
-            const sheetStyle = { minWidth: 44 + slots.length * 44 + (onInsertMoment ? 22 : 0), paddingRight: onInsertMoment ? 22 : 0, '--score-columns': template } as React.CSSProperties;
             const firstIndex = slots.find(item => item.index >= 0)?.index ?? -1;
             const lastIndex = slots.findLast(item => item.index >= 0)?.index ?? -1;
             const visibleAnnotations = annotations.filter(annotation => firstIndex >= 0 && annotation.start <= lastIndex && annotation.end >= firstIndex);
@@ -949,22 +1068,22 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                 {measure.number}{measure.number === 1 && document.meter && <span>{document.meter.numerator}/{document.meter.denominator}</span>}
                             </button>)}
                         </div>}
-                        {harmony && onEdit && <div className={harmonyStyles.scoreLabels} role="group" aria-label="Score chord names" {...readControls('annotation')}>
-                            <span className={styles.chordLaneTitle} aria-hidden="true">Chord</span>
-                            {slots.map(({ moment, index }, column) => {
+                        {harmony && onEdit && visibleChords.length > 0 && <div className={harmonyStyles.scoreLabels} role="group" aria-label="Score chord names"
+                            onPointerDownCapture={event => { if (!commit()) event.preventDefault(); }}>
+                            <span aria-hidden="true" />
+                            {visibleChords.map(chord => {
+                                const { moment, index } = slots[chord.start];
                                 if (!moment) return null;
-                                const chord = chordByColumn.get(column);
-                                if (chord && chord.start !== column) return null;
                                 const matched = matchedLabels.get(moment.id);
                                 return <button key={moment.id} type="button"
                                     ref={button => { if (button) chordSlotButtons.current.set(moment.id, button); else chordSlotButtons.current.delete(moment.id); }}
-                                    className={chord ? `${harmonyStyles.scoreLabel} ${styles.suppliedLabel}` : styles.emptyChord}
+                                    className={`${harmonyStyles.scoreLabel} ${styles.suppliedLabel}`}
                                     disabled={!!choosingMelody || panelDraftOpen} data-current={current?.momentId === moment.id}
-                                    aria-label={chord ? `${chord.name}, supplied chord` : `Name chord at position ${index + 1}`}
-                                    title={matched ? 'Matches the fretted notes at this position' : chord ? `Edit ${chord.name}` : 'Name chord'}
-                                    style={{ gridColumn: `${column + 2} / span ${chord ? chord.end - chord.start + 1 : 1}` }}
-                                    onClick={event => openChordEditor(moment, index, event.currentTarget, chord?.row, matched?.chordChoices)}>
-                                    {chord?.name ?? <span aria-hidden="true">+</span>}
+                                    aria-label={`${chord.name}, supplied chord`}
+                                    title={matched ? 'Matches the fretted notes at this position' : `Edit ${chord.name}`}
+                                    style={{ gridColumn: `${chord.start + 2} / span ${chord.end - chord.start + 1}` }}
+                                    onClick={event => openChordEditor(moment, index, event.currentTarget, chord.row, matched?.chordChoices)}>
+                                    {chord.name}
                                 </button>;
                             })}
                         </div>}
@@ -999,32 +1118,12 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                         }}><span className={styles.onsetDot} aria-hidden="true" /></button>;
                                 })}
                                 {touchActions && measure.moments.some(item => item.moment.id === touchActions) && <div role="group" aria-label="Column actions" data-column-actions="true"
-                                    className={styles.touchActions} style={{ left: `clamp(0px, calc(${(measure.moments.findIndex(item => item.moment.id === touchActions) + .5) * 100 / measure.moments.length}% - 26px), calc(100% - 52px))` }}
+                                    className={styles.touchActions} style={{ left: `clamp(0px, calc(${(measure.moments.findIndex(item => item.moment.id === touchActions) + .5)} * var(--score-step) - 26px), calc(100% - 52px))` }}
                                     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setTouchActions(null); focusHeader(touchActions); } }}>
                                     <button type="button" aria-label="Delete selected columns" onClick={deleteSelectedColumns}><Trash2 size={19} aria-hidden="true" /></button>
                                 </div>}
                             </div>)}
                         </div>
-                        {onEdit && <div className={styles.positionLane}>
-                            <span aria-hidden="true" />
-                            {slots.map(({ moment, index }, slotIndex) => <div key={moment?.id ?? `position-${slotIndex}`}>
-                                {moment && current?.momentId === moment.id && <button type="button" className={styles.positionTrigger}
-                                    disabled={!!choosingMelody}
-                                    ref={element => { const key = cellKey(current); if (element) positionTriggers.current.set(key, element); else positionTriggers.current.delete(key); }}
-                                    data-position-trigger="true" aria-label={`Edit position ${index + 1}, bar ${moment.measure}, string ${current.string + 1}`}
-                                    aria-controls={`${errorId}-position-editor`}
-                                    aria-expanded={positionPopup?.key === cellKey(current)}
-                                    onClick={event => {
-                                        if (!commit()) { input.current?.focus(); return; }
-                                        const trigger = event.currentTarget.getBoundingClientRect();
-                                        const bounds = event.currentTarget.closest('section')!.getBoundingClientRect();
-                                        const width = Math.min(420, bounds.width);
-                                        setPositionPopup(previous => previous?.key === cellKey(current) ? null : {
-                                            key: cellKey(current), left: Math.max(0, Math.min(trigger.left - bounds.left, bounds.width - width)), top: trigger.bottom - bounds.top,
-                                        });
-                                    }}>Edit</button>}
-                            </div>)}
-                        </div>}
                         <div className={styles.scoreBody}>
                         <div role="grid" aria-label={`${choosingMelody ? 'Choose melody notes on tab' : 'Editable tab'}${systemIndex === 0 ? '' : `, bars ${system[0].number}–${system.at(-1)!.number}`}`}
                             aria-rowcount={6} aria-colcount={slots.length + 1} className={styles.grid}>
@@ -1034,7 +1133,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                     style={{ gridColumn: `span ${Math.max(1, measure.moments.length)}` }} />)}
                             </div>
                             {document.tuningMidi.map((midi, string) => <div role="row" aria-rowindex={string + 1} className={styles.row} key={string}>
-                                <span role="rowheader" aria-colindex={1} className={styles.stringLabel} aria-label={`String ${string + 1}, ${getKeyName(midi % 12)}`}>{getKeyName(midi % 12)}</span>
+                                <span role="rowheader" aria-colindex={1} className={styles.stringLabel} aria-label={`String ${string + 1}, ${getKeyName(midi % 12)}`}>{string === 0 && midi === 64 ? 'e' : getKeyName(midi % 12)}</span>
                                 {slots.map(({ moment, index, measure }, slotIndex) => {
                                     const startsBar = slotIndex === 0 || slots[slotIndex - 1].measure !== measure;
                                     if (!moment) return <div key={`empty-${measure}`} role="gridcell" aria-colindex={slotIndex + 2}
@@ -1051,6 +1150,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             const detail = [durationDetail(duration), ...techniques.map(technique => technique.detail)].filter(Boolean).join('; ');
                             const isActive = current !== null && cellKey(current) === key;
                             const isEditing = draft !== null && cellKey(draft.cell) === key;
+                            const barEnd = slots[slotIndex + 1]?.measure !== measure;
+                            const extendBar = barEnd && !isEmptyTabMoment(preview?.id === moment.id ? preview : moment);
                             const valueLabel = note ? `fret ${note.fret}` : mute ? 'muted x' : tiedNote ? `tied fret ${tiedNote.fret}` : moment.rest ? 'rest' : 'empty';
                             const relationship = note && layer?.notes.get(note.id);
                             const degree = relationship?.degree ? formatAccidentals(relationship.degree) : null;
@@ -1062,6 +1163,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             const label = [`String ${string + 1}, onset ${index + 1}, ${valueLabel}`, detail, roleLabel, writtenLabel,
                                 movement && describeMovement(movement.semitones)].filter(Boolean).join('; ');
                             return <div role="gridcell" aria-colindex={slotIndex + 2} aria-selected={isActive} className={styles.cell} key={key}
+                                data-bar-end={barEnd || undefined}
                                 data-active={isActive} data-selected={index >= lower && index <= upper} data-bar-start={startsBar}
                                 data-melody-picked={isMelodyNote || undefined} data-harmony-role={!!relationship || undefined}
                                 data-evidence={Boolean(note && (currentEvidence?.target.noteIds.has(note.id) || annotationNotes?.has(note.id) || comparedNotes?.has(note.id))) || undefined}>
@@ -1096,6 +1198,17 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                                                     : <span className={styles.empty} aria-hidden="true">·</span>}
                                     {relationship && <span aria-hidden="true" className={styles.chordDegree}>{carryIn && '↳'}{degree ?? '○'}</span>}
                                 </button>
+                                {barEnd && onEdit && onInsertMoment && !choosingMelody && remaining > 0 &&
+                                    <button type="button" className={styles.barTail} tabIndex={-1}
+                                        aria-label={`${extendBar ? 'Add next note' : 'Enter fret'} on string ${string + 1} in bar ${measure}`}
+                                        onPointerDown={event => event.preventDefault()}
+                                        onClick={() => {
+                                            if (extendBar) insertAt(cell);
+                                            else if (commit()) {
+                                                choose(cell, false);
+                                                begin(cell, '', 'end');
+                                            }
+                                        }} />}
                                 {isEditing && <input ref={input} type="text" inputMode="numeric" autoComplete="off" spellCheck={false}
                                     className={styles.editor} value={draft.text} data-empty={draft.text === ''} aria-label={`Fret for string ${string + 1}, onset ${index + 1}`}
                                     aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
@@ -1121,7 +1234,7 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                             })}
                         </div>}
                         {onInsertMoment && <div className={styles.insertions} role="group" aria-label="Insert positions">
-                            <span className={styles.insertionLabel} aria-hidden="true">Position</span>
+                            <span aria-hidden="true" />
                             {slots.map(({ moment, index }, slotIndex) => <div key={moment?.id ?? `empty-insert-${slotIndex}`}
                                 className={styles.insertionSlot} data-current={moment?.id === current?.momentId}>
                                 {moment && <button type="button" tabIndex={insertionStop === moment.id ? 0 : -1} className={styles.insertPosition}
@@ -1139,9 +1252,8 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 </div>
                 {onEdit && meterBar !== null && system.some(measure => measure.number === meterBar) &&
                     <div ref={meterEditor}><TabMeasureEditor document={document} measure={meterBar} dispatch={onEdit} /></div>}
-                {onEdit && current && positionPopup?.key === cellKey(current) && system.some(measure => measure.moments.some(item => item.moment.id === current.momentId)) &&
+                {onEdit && current && positionPopup === cellKey(current) && system.some(measure => measure.moments.some(item => item.moment.id === current.momentId)) &&
                     <div ref={positionEditor} id={`${errorId}-position-editor`} data-position-editor="true" className={styles.positionPopup}
-                        style={{ left: positionPopup.left, top: positionPopup.top }}
                         onBlur={event => {
                             if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-timing-controls]')) return;
                             // Tab may pass through other controls before reaching Check timing.
@@ -1192,9 +1304,14 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                     event.preventDefault(); event.stopPropagation();
                     if (closeTool(tool)) focusEvidenceElement(tool === 'timing' ? timingButton.current : analyzeButton.current);
                 }}>
-                {canAnalyze && <span {...readControls('annotation')}><button type="button" ref={analyzeButton}
+                {canAnalyze && <button type="button" ref={analyzeButton}
                     className={timingStyles.disclosure} aria-expanded={analysisExpanded} disabled={panelDraftOpen}
-                    onClick={() => { if (analysisExpanded) closeTool('analysis'); else setDisclosure({ scoreId: harmony?.scoreId, tool: 'analysis' }); }}>Analyze</button></span>}
+                    onPointerDown={event => { if (draftRef.current) event.preventDefault(); }}
+                    onClick={() => {
+                        if (!commit() || !guardTiming()) return;
+                        if (analysisExpanded) closeTool('analysis');
+                        else setDisclosure({ scoreId: harmony?.scoreId, tool: 'analysis' });
+                    }}>Analyze</button>}
                 {analysisExpanded && <>
                     {notesById.size > 0 && patternActions}
                     {chordTrigger && <div ref={harmonyControls} {...readControls('harmony')}>{chordTrigger}</div>}
@@ -1243,8 +1360,23 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 {layer && Array.from(layer.notes.values()).some(note => note.degree === null) &&
                     <span><span aria-hidden="true">○ </span>Outside formula</span>}
             </div>}
+            {onEdit && current && preview && !choosingMelody && <ScoreEditTools
+                moment={preview} string={current.string} count={upper - lower + 1}
+                continuous={continuous} toggleContinuous={() => setContinuous(value => !value)}
+                onInsert={onInsertMoment && remaining > 0 ? () => insertAt(current) : undefined}
+                canPaste={canPaste} canDuplicate={canDuplicate} onCommand={runCommand}
+                chord={activeChord} frame={readingReferences?.frame ?? null} allowChords={!!harmony && !panelDraftOpen}
+                editorId={`${errorId}-position-editor`} editing={positionPopup === cellKey(current)}
+                trigger={positionTrigger} message={feedback}
+                onPointerDown={event => {
+                    if (draftRef.current || notationDraft.current.dirty || notationDraft.current.composing) event.preventDefault();
+                }}
+                onNotation={() => {
+                    if (commit()) setPositionPopup(previous => previous === cellKey(current) ? null : cellKey(current));
+                    else input.current?.focus();
+                }} />}
             <ScoreSystems renderSystems={renderSystems} layer={layer} tools={tools} scoreFirst={scoreFirst} panelDraftOpen={panelDraftOpen}
-                rangeSystem={systems.findIndex(system => system.some(measure => measure.number === rangeMeasure))}
+                rangeSystem={systems.findIndex(({ measures }) => measures.some(measure => measure.number === rangeMeasure))}
                 rangeTools={selectionActions && <div key="selection" className={timingStyles.selectionTools} hidden={!!choosingMelody}
                     {...readControls('harmony')}>{selectionActions}</div>} />
             {scoreFooter}
@@ -1254,9 +1386,20 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
             </div>
         </>;
     };
-    return <div className={styles.score} role="region" aria-label="Tab score — onsets in order" data-melody-mode={!!choosingMelody || undefined}
+    return <div ref={scoreRef} className={styles.score} role="region" aria-label="Tab score — onsets in order" data-melody-mode={!!choosingMelody || undefined}
         onKeyDownCapture={event => {
-            if (event.key !== 'Escape' || event.nativeEvent.isComposing || draftRef.current || timingBlocked()) return;
+            if (event.nativeEvent.isComposing || draftRef.current || timingBlocked()) return;
+            if (onEdit && !choosingMelody && (event.ctrlKey || event.metaKey) && !event.altKey
+                && event.target instanceof Element && event.target.closest('[role="gridcell"] button, [data-column-header]')) {
+                const key = event.key.toLowerCase();
+                if (key === 'd' || key === 'c' || (key === 'v' && clipboard.length)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    runCommand(key === 'd' ? 'duplicate' : key === 'c' ? 'copy' : 'paste');
+                    return;
+                }
+            }
+            if (event.key !== 'Escape') return;
             if (choosingMelody) {
                 event.preventDefault(); event.stopPropagation(); cancelMelody();
                 return;
@@ -1305,10 +1448,13 @@ export function TabScoreView({ document, selection, onSelect, extend, focusedNot
                 const result = prepareSuppliedChord(document, harmony.scoreId, harmony.originsRevision, harmony.suppliedHarmony,
                     { id: existing?.id ?? '', scoreId: harmony.scoreId, chord, binding });
                 if ('error' in result) return result.error === 'overlap' ? 'A chord already covers this position.' : 'Check this chord and position.';
-                closeChordEditor(chordSlotButtons.current.get(chordEditor.moment.id));
+                closeChordEditor(true);
                 onEdit({ type: 'save-supplied-chord', entry: result.entry, document });
                 return null;
             }} />}
-        {error && <p className={styles.error} id={errorId} role="alert">{error}</p>}
+        {error && draft && <div className={editStyles.inputError} ref={inputError} role="alert">
+            <span id={errorId}>{error}</span>
+            <button type="button" onPointerDown={event => event.preventDefault()} onClick={() => cancel(draft.cell)}>Cancel</button>
+        </div>}
     </div>;
 }
